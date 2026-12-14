@@ -99,7 +99,7 @@ class ActionSettings:
     min_frames: int = 2
     """Frames that must agree before a door, bowl or potty action counts."""
     posture_agreement: float = 0.6
-    """Share of the animal's frames that must show the same posture."""
+    """Share of the frames *with a readable posture* that must agree."""
     lying_max_ratio: float = 0.35
     """Box height / width (in pixels) at or below this reads as lying. Only a
     fallback when body pose gave no posture: a dog standing side-on measures
@@ -173,11 +173,15 @@ def box_posture(box: Box, frame_aspect: float, s: ActionSettings) -> str:
     return UNKNOWN
 
 
-def _majority(values: list[str], share: float) -> str:
-    if not values:
+def _majority(values: list[str], share: float, min_read: int = 2) -> str:
+    """The posture most read frames agree on. Frames with no posture don't vote:
+    replay showed a clear lying clip with 3 readable frames out of 8 lost to the
+    unreadable ones. At least `min_read` frames must have a posture."""
+    read = [v for v in values if v != UNKNOWN]
+    if len(read) < min_read:
         return UNKNOWN
-    value, n = Counter(values).most_common(1)[0]
-    return value if value != UNKNOWN and n / len(values) >= share else UNKNOWN
+    value, n = Counter(read).most_common(1)[0]
+    return value if n / len(read) >= share else UNKNOWN
 
 
 def _center(box: Box) -> tuple[float, float]:
@@ -230,7 +234,7 @@ class ActionDetector:
             return None
         postures = [f.pose_posture or box_posture(f.animal_box, clip.frame_aspect, s)  # type: ignore[arg-type]
                     for f in at_door]
-        posture = _majority(postures, s.posture_agreement)
+        posture = _majority(postures, s.posture_agreement, s.min_frames)
         if posture == STANDING:
             return self._event(clip, "standing_at_door", at_door)
         if posture == LYING:
@@ -265,7 +269,7 @@ class ActionDetector:
                   if f.animal_box is not None and region.contains(*_center(f.animal_box)) and f.pose_posture]
         if len(inside) < s.min_frames:
             return None
-        posture = _majority([f.pose_posture or UNKNOWN for f in inside], s.posture_agreement)
+        posture = _majority([f.pose_posture or UNKNOWN for f in inside], s.posture_agreement, s.min_frames)
         if posture == SQUATTING:
             squats = [f for f in inside if f.pose_posture == SQUATTING]
             if squats[-1].t - squats[0].t < s.squat_min_seconds:
