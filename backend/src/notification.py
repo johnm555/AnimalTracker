@@ -175,7 +175,7 @@ def camera_label(camera_id: str) -> str:
 
 
 def labels_from_topology(topology: Any) -> dict[str, str]:
-    """Zone descriptions from cameras.yaml as text labels ("Side deck" → "side deck")."""
+    """Zone descriptions from cameras.yaml as text labels ("Back porch" → "back porch")."""
     out: dict[str, str] = {}
     for zone_id, zone in getattr(topology, "zones", {}).items():
         d = (getattr(zone, "description", "") or "").strip()
