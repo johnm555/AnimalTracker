@@ -90,6 +90,16 @@ def test_bells_heard_and_seen_are_confirmed_and_replace_the_door_action():
     assert kinds(events) == [("rang_bells", ("image", "sound"))]
 
 
+def test_coming_in_through_a_ringing_door_is_not_a_ring():
+    """Replay case: the door with the strap swings open (bells at 3 s) and he walks in at 4.8 s."""
+    away = (0.8, 0.5, 0.95, 0.9)
+    frames = [FrameEvidence(0, None), FrameEvidence(2, away), FrameEvidence(4.8, (0.44, 0.52, 0.53, 0.68)),
+              FrameEvidence(6, STAND)]
+    events = detect(clip("doorbell", frames, [SoundHit("chime", 0.9, 3.0)]))
+    assert ("rang_bells", ("image", "sound")) not in kinds(events)
+    assert ("rang_bells", ("sound",)) in kinds(events)
+
+
 def test_bells_heard_but_not_seen_are_unconfirmed():
     far = (0.0, 0.0, 0.1, 0.2)
     events = detect(clip("doorbell", [FrameEvidence(t, far) for t in (0, 2)], [SoundHit("bell", 0.8, 1)]))
