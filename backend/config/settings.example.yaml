@@ -111,6 +111,7 @@ actions:                  # action alerts; regions live in cameras.yaml under `a
   door_overlap: 0.5       # share of the animal's box inside the door region
   bell_confidence: 0.5    # SoundAnalysis confidence for a bell / chime label
   bell_window_seconds: 3  # animal at the bells within this long of the sound
+  bell_lead_seconds: 1    # ...and already waiting at the door this long before the first bell
 
 stats:
   inside_zones: [kitchen, living-room]

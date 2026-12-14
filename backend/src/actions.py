@@ -114,6 +114,9 @@ class ActionSettings:
     bell_confidence: float = 0.5
     bell_window_seconds: float = 3.0
     """The animal must be at the bells within this long of the bell sound."""
+    bell_lead_seconds: float = 1.0
+    """...and already at the door (or bells) this long before the first bell:
+    walking up and waiting, not coming in through a door that rang as it opened."""
 
     @classmethod
     def from_settings(cls, settings: dict[str, Any] | None) -> "ActionSettings":
@@ -251,11 +254,21 @@ class ActionDetector:
         near = [f for f in clip.frames
                 if f.animal_box is not None and _overlaps(f.animal_box, region.box)
                 and any(abs(f.t - h.t) <= s.bell_window_seconds for h in heard)]
-        if near:
+        # Replay case: a door with the strap on it swung open, the bells rang,
+        # and the animal walked in through it a second later, over the bells box.
+        # A ring to go out has the animal waiting there *before* the sound.
+        waiting = self._waiting_area(clip, region)
+        first = min(h.t for h in heard)
+        was_waiting = any(f.animal_box is not None and f.t <= first - s.bell_lead_seconds
+                          and any(_overlaps(f.animal_box, w) for w in waiting) for f in clip.frames)
+        if near and was_waiting:
             return self._event(clip, "rang_bells", near, ("image", "sound"))
-        # Heard but not seen at the bells: recorded as unconfirmed, never buzzed.
-        first = FrameEvidence(t=heard[0].t)
-        return self._event(clip, "rang_bells", [first], ("sound",))
+        # Heard but not seen ringing: recorded as unconfirmed, never buzzed.
+        return self._event(clip, "rang_bells", [FrameEvidence(t=first)], ("sound",))
+
+    def _waiting_area(self, clip: ClipEvidence, bells: Region) -> list[Box]:
+        doors = [r.box for r in self.regions.get(normalize_camera_id(clip.camera_id), []) if r.kind == "door"]
+        return doors or [bells.box]
 
     def _bowl(self, clip: ClipEvidence, region: Region) -> ActionEvent | None:
         at = [f for f in clip.frames if "nose" in f.keypoints and region.contains(*f.keypoints["nose"])]
