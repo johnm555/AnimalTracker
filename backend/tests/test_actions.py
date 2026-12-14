@@ -79,9 +79,23 @@ def test_no_door_action_when_posture_is_unclear_or_too_brief():
     assert detect(clip("doorbell", [FrameEvidence(0, STAND)])) == []
 
 
-def test_a_person_in_the_clip_means_no_door_or_bell_action():
+def test_a_person_at_the_bell_moment_means_no_door_or_bell_action():
     frames = [FrameEvidence(t, STAND, person=(t == 2)) for t in (0, 2, 4)]
     assert detect(clip("doorbell", frames, [SoundHit("chime", 0.9, 2)])) == []
+
+
+def test_a_person_arriving_after_the_ring_does_not_cancel_it():
+    """Replay case: he waits at the closed door, rings at 27 s, someone comes ~16 s later."""
+    frames = [FrameEvidence(t, STAND) for t in (13, 20, 27)] + [FrameEvidence(43, None, person=True)]
+    assert ("rang_bells", ("image", "sound")) in kinds(detect(clip("doorbell", frames, [SoundHit("cowbell", 0.79, 27)])))
+
+
+def test_lying_in_front_of_an_open_door_is_not_a_ring():
+    """Replay case: lying at an open door that swings and rings; his box overlaps the bottom of the strap."""
+    lying_low = (0.36, 0.62, 0.66, 0.93)
+    frames = [FrameEvidence(t, lying_low) for t in (0, 2, 4)]
+    events = detect(clip("doorbell", frames, [SoundHit("chime", 0.8, 3)]))
+    assert ("rang_bells", ("image", "sound")) not in kinds(events)
 
 
 def test_bells_heard_and_seen_are_confirmed_and_replace_the_door_action():
