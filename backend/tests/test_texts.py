@@ -71,9 +71,9 @@ def test_zone_labels_override_ids():
 
 def test_policy_copy_has_no_street_warning_and_names_the_camera():
     policy = NotificationPolicy(PolicyConfig(animal_name="Max", high_priority_zones=("front-door",)))
-    d = policy.decide(move("kitchen", "front-door", 0), camera_id="door-cam")
+    d = policy.decide(move("kitchen", "front-door", 0), camera_id="doorbell")
     assert d.title == "Max is in the front door"
-    assert d.body.startswith("From the kitchen · ") and d.body.endswith("seen on door cam")
+    assert d.body.startswith("From the kitchen · ") and d.body.endswith("seen on doorbell")
     assert "street" not in d.body.lower()
 
 
@@ -107,4 +107,101 @@ def test_service_puts_the_confirming_camera_in_payload_and_text(tmp_path):
     payload, decision = sent[0]
     assert payload["winston"]["camera_id"] == "deck-cam"
     assert decision.body.endswith("seen on deck cam")
+    db.close()
+
+
+# --------------------------------------------------------------------------- #
+# Actions: bells, door, bowl, potty
+# --------------------------------------------------------------------------- #
+
+from src.notification import HIGH_PRIORITY, SILENT, ActionEvent, build_action_payload  # noqa: E402
+
+
+def action(kind, zone="front-door", seconds=0, **kw):
+    return ActionEvent(kind=kind, zone=zone, at=T0 + timedelta(seconds=seconds), **kw)
+
+
+def policy(**kw):
+    return NotificationPolicy(PolicyConfig(animal_name="Max", **kw))
+
+
+def test_bells_need_both_picture_and_sound_to_buzz():
+    p = policy()
+    heard_only = p.decide_action(action("rang_bells", evidence=("sound",)), delivery_time=T0)
+    assert heard_only.type == SILENT and "unconfirmed" in heard_only.reason
+    both = p.decide_action(action("rang_bells", evidence=("image", "sound"), camera_id="doorbell"),
+                           delivery_time=T0)
+    assert both.type == HIGH_PRIORITY
+    assert both.title == "🔔 Max rang the bells"
+    assert both.body.startswith("By the front door · ") and both.body.endswith("seen on doorbell")
+
+
+def test_standing_is_urgent_and_lying_is_not():
+    p = policy()
+    assert p.decide_action(action("standing_at_door"), delivery_time=T0).type == HIGH_PRIORITY
+    lying = p.decide_action(action("lying_at_door", seconds=1), delivery_time=T0)
+    assert lying.type == NORMAL and "Wants you to come up" in lying.title
+
+
+def test_drinking_text_names_place_and_duration():
+    d = policy().decide_action(action("drinking", zone="kitchen", duration_seconds=95), delivery_time=T0)
+    assert d.title == "💧 Max drank water"
+    assert d.body.startswith("In the kitchen · ") and "2 min" in d.body
+
+
+def test_potty_texts():
+    p = policy()
+    assert p.decide_action(action("peed", zone="yard"), delivery_time=T0).title == "💦 Max peed"
+    assert p.decide_action(action("pooped", zone="yard"), delivery_time=T0).title == "💩 Max pooped"
+
+
+def test_same_action_within_cooldown_is_silent():
+    p = policy(cooldown_seconds=300)
+    assert p.decide_action(action("drinking"), delivery_time=T0).type == NORMAL
+    assert p.decide_action(action("drinking", seconds=60), delivery_time=T0).type == SILENT
+    assert p.decide_action(action("drinking", seconds=400), delivery_time=T0).type == NORMAL
+
+
+def test_mute_silences_even_urgent_actions():
+    p = policy()
+    p.muted_until = T0 + timedelta(hours=1)
+    d = p.decide_action(action("rang_bells", evidence=("image", "sound")), delivery_time=T0)
+    assert d.type == SILENT
+
+
+def test_unknown_action_is_refused():
+    import pytest
+    with pytest.raises(ValueError):
+        policy().decide_action(action("barked"), delivery_time=T0)
+
+
+def test_action_payload_has_no_zone_change_block():
+    ev = action("eating", zone="kitchen", camera_id="kitchen-cam")
+    d = policy().decide_action(ev, delivery_time=T0)
+    payload = build_action_payload(ev, d)
+    assert "winston" not in payload
+    assert payload["action"]["kind"] == "eating" and payload["action"]["camera_id"] == "kitchen-cam"
+    assert payload["aps"]["alert"]["title"] == "🍽️ Max ate"
+
+
+def test_imessage_sends_actions_immediately(monkeypatch):
+    s = sender()
+    texts = []
+    monkeypatch.setattr(s, "_send_text", texts.append)
+    ev = action("standing_at_door")
+    d = policy().decide_action(ev, delivery_time=T0)
+    s.send(build_action_payload(ev, d), d)
+    assert texts and texts[0].startswith("🚪 Max is standing at the door\nBy the front door · ")
+    assert not s._journey
+
+
+def test_service_records_actions_without_a_transition(tmp_path):
+    from src.db import Database
+    from src.notification import LogSender, NotificationService
+
+    db = Database(tmp_path / "t.db")
+    service = NotificationService(policy(), LogSender(), db)
+    service.handle_action(action("drinking", zone="kitchen"))
+    rows = db.list_notifications()
+    assert len(rows) == 1 and rows[0]["payload"]["action"]["kind"] == "drinking"
     db.close()

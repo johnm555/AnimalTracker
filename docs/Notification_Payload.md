@@ -102,3 +102,39 @@ the configured server/token. Settings offers mute and unmute controls and shows
 the last server-confirmed action or error (not an offline claim of current mute
 state). Missing connectivity or rejected requests do not report success. Real
 Watch action execution still requires physical-device/APNs verification.
+
+
+## Actions (bells, door, bowl, potty)
+
+Built by `build_action_payload()` from an `ActionEvent` that a detector produces
+from one clip's evidence. These carry an `action` block and **no** `winston`
+block, so a client that only knows zone changes shows them as plain alerts.
+
+```json
+{
+  "aps": { "alert": { "title": "🔔 Max rang the bells", "body": "By the front door · 4:34 PM · seen on doorbell" },
+           "interruption-level": "time-sensitive", "category": "WINSTON_MOVED", "thread-id": "winston-location", "...": "..." },
+  "action": {
+    "type": "high_priority",
+    "kind": "rang_bells",
+    "zone": "front-door",
+    "at": "2026-12-01T00:34:00+00:00",
+    "camera_id": "doorbell",
+    "duration_seconds": null,
+    "evidence": ["image", "sound"]
+  }
+}
+```
+
+| kind | text | urgent | needs |
+|---|---|---|---|
+| `rang_bells` | 🔔 rang the bells | yes | image **and** sound |
+| `standing_at_door` | 🚪 is standing at the door | yes | image |
+| `lying_at_door` | 🛋️ is lying by the door. Wants you to come up | no | image |
+| `drinking` / `eating` | 💧 drank water / 🍽️ ate | no | image |
+| `peed` / `pooped` | 💦 peed / 💩 pooped | no | image |
+
+An action missing required evidence is recorded as `silent` ("unconfirmed"),
+never sent as fact. Urgent actions ignore quiet hours; a manual mute silences
+everything. The same action in the same zone within `cooldown_seconds` is silent.
+iMessage sends actions immediately; they never join a settled-journey summary.

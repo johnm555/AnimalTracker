@@ -52,6 +52,54 @@ APNS_THREAD_ID = "winston-location"
 
 
 # --------------------------------------------------------------------------- #
+# Actions
+# --------------------------------------------------------------------------- #
+
+@dataclass
+class ActionEvent:
+    """Something the animal was *seen* (or heard) doing, as opposed to a zone change.
+
+    Detectors produce these from evidence in one clip; this module only words
+    and routes them. ``evidence`` names the signals that agreed ("image",
+    "sound"); an action whose ``required_evidence`` is not all present is
+    recorded silently, never sent as fact.
+    """
+
+    kind: str
+    zone: str
+    at: datetime
+    camera_id: str | None = None
+    duration_seconds: float | None = None
+    evidence: tuple[str, ...] = ("image",)
+
+
+@dataclass(frozen=True)
+class ActionCopy:
+    emoji: str
+    phrase: str
+    """Follows the animal's name: "Max {phrase} {where}"."""
+    urgent: bool
+    required_evidence: tuple[str, ...] = ("image",)
+
+
+ACTIONS: dict[str, ActionCopy] = {
+    "rang_bells": ActionCopy("🔔", "rang the bells", True, ("image", "sound")),
+    "standing_at_door": ActionCopy("🚪", "is standing at the door", True),
+    "lying_at_door": ActionCopy("🛋️", "is lying by the door. Wants you to come up", False),
+    "drinking": ActionCopy("💧", "drank water", False),
+    "eating": ActionCopy("🍽️", "ate", False),
+    "peed": ActionCopy("💦", "peed", False),
+    "pooped": ActionCopy("💩", "pooped", False),
+}
+
+
+def _payload_time(payload: dict[str, Any]) -> str:
+    if "action" in payload:
+        return payload["action"]["at"]
+    return payload["winston"]["arrived_at"]
+
+
+# --------------------------------------------------------------------------- #
 # Policy
 # --------------------------------------------------------------------------- #
 
@@ -133,6 +181,45 @@ class NotificationPolicy:
         self._last_sent[key] = now
         return NotificationDecision(HIGH_PRIORITY if high else NORMAL, title, body,
                                     "high-priority zone" if high else "zone change")
+
+    def decide_action(self, event: ActionEvent, *,
+                      delivery_time: datetime | None = None) -> NotificationDecision:
+        """Urgency for an action. Urgent actions are the reason to be woken up,
+        so they ignore quiet hours; an explicit mute still silences everything."""
+        copy = ACTIONS.get(event.kind)
+        if copy is None:
+            raise ValueError(f"unknown action '{event.kind}' ({' | '.join(ACTIONS)})")
+        title, body = self._describe_action(event, copy)
+        missing = [e for e in copy.required_evidence if e not in event.evidence]
+        if missing:
+            return NotificationDecision(SILENT, title, body, f"unconfirmed: no {', '.join(missing)} evidence")
+
+        delivery_time = parse_timestamp(delivery_time) if delivery_time is not None else utcnow()
+        if self.muted_until is not None and delivery_time < self.muted_until:
+            return NotificationDecision(SILENT, title, body,
+                                        f"manual mute until {self.muted_until.isoformat()}")
+
+        key = (f"action:{event.kind}", event.zone)
+        last = self._last_sent.get(key)
+        if last is not None and (event.at - last).total_seconds() < self.config.cooldown_seconds:
+            return NotificationDecision(SILENT, title, body, "same action within cooldown")
+        if not copy.urgent and self._in_quiet_hours(event.at):
+            self._last_sent[key] = event.at
+            return NotificationDecision(SILENT, title, body, "quiet hours")
+        self._last_sent[key] = event.at
+        return NotificationDecision(HIGH_PRIORITY if copy.urgent else NORMAL, title, body,
+                                    f"action {event.kind}")
+
+    def _describe_action(self, event: ActionEvent, copy: ActionCopy) -> tuple[str, str]:
+        title = f"{copy.emoji} {self.config.animal_name} {copy.phrase}"
+        details = [f"{'By' if 'door' in event.kind or event.kind == 'rang_bells' else 'In'} "
+                   f"the {self.label(event.zone)}", local_clock(event.at)]
+        if event.duration_seconds:
+            minutes = round(event.duration_seconds / 60)
+            details.append(f"{minutes} min" if minutes >= 1 else f"{round(event.duration_seconds)} s")
+        if event.camera_id:
+            details.append(f"seen on {camera_label(event.camera_id)}")
+        return title, " · ".join(details)
 
     def seed_last_sent(self, from_zone: str | None, to_zone: str, at: datetime) -> None:
         """Restore cooldown state from the DB after a restart."""
@@ -225,6 +312,24 @@ def build_payload(event: TransitionEvent, decision: NotificationDecision,
     }
 
 
+def build_action_payload(event: ActionEvent, decision: NotificationDecision) -> dict[str, Any]:
+    """Actions carry an `action` block and no `winston` block, so clients that
+    only know zone changes show them as plain alerts."""
+    payload = build_payload(TransitionEvent(to_zone=event.zone, arrived_at=event.at, confidence=1.0),
+                            decision)
+    del payload["winston"]
+    payload["action"] = {
+        "type": decision.type,
+        "kind": event.kind,
+        "zone": event.zone,
+        "at": event.at.isoformat(),
+        "camera_id": event.camera_id,
+        "duration_seconds": event.duration_seconds,
+        "evidence": list(event.evidence),
+    }
+    return payload
+
+
 # --------------------------------------------------------------------------- #
 # Senders
 # --------------------------------------------------------------------------- #
@@ -268,7 +373,7 @@ class PushoverSender:
             "message": decision.body,
             "priority": priority,
             "sound": "siren" if priority == 1 else "pushover",
-            "timestamp": int(parse_timestamp(payload["winston"]["arrived_at"]).timestamp()),
+            "timestamp": int(parse_timestamp(_payload_time(payload)).timestamp()),
         }
         r = httpx.post(self.URL, data=data, timeout=10.0)
         r.raise_for_status()
@@ -439,6 +544,11 @@ class IMessageSender:
             return
         if not self._enabled:
             log.info("iMessage disabled by owner — skipping")
+            return
+
+        # Actions (bells, door, bowl, potty) are their own news: send now, never buffer.
+        if "action" in payload:
+            self._send_text(f"{decision.title}\n{decision.body}")
             return
 
         # Reconstruct the TransitionEvent from payload for journey buffering.
@@ -722,6 +832,22 @@ class NotificationService:
             log.debug("camera lookup failed: %s", e)
             return None
         return obs.camera_id if obs is not None else None
+
+    def handle_action(self, event: ActionEvent) -> NotificationDecision:
+        decision = self.policy.decide_action(event)
+        payload = build_action_payload(event, decision)
+        success, error = True, None
+        if decision.should_send:
+            try:
+                self.sender.send(payload, decision)
+            except Exception as e:  # never let a push failure break tracking
+                success, error = False, str(e)
+                log.error("action notification failed (%s): %s", self.sender.name, e)
+        if self.db is not None:
+            self.db.insert_notification(transition_id=None, type=decision.type, payload=payload,
+                                        backend=self.sender.name, success=success, error=error,
+                                        sent_at=event.at)
+        return decision
 
     def handle_transition(self, event: TransitionEvent, now: datetime | None = None) -> NotificationDecision:
         camera_id = self._camera_for(event)
