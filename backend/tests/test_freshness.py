@@ -13,7 +13,7 @@ def db_with_event(tmp_path, age_minutes):
     ts = utcnow() - timedelta(minutes=age_minutes)
 
     class E:
-        device_id, event_id, camera_id = "d1", "e1", "side-deck"
+        device_id, event_id, camera_id = "d1", "e1", "cam-a"
         timestamp = ts
 
     db.mark_event(E(), "analyzed")
@@ -41,7 +41,7 @@ def test_empty_database_reports_no_event_rather_than_crashing(tmp_path):
 def test_observation_timestamp_is_reported_separately(tmp_path):
     db = db_with_event(tmp_path, 5)
     assert db.last_event_at()["last_observation_at"] is None
-    db.insert_observation(Observation(camera_id="side-deck", timestamp=utcnow(),
+    db.insert_observation(Observation(camera_id="cam-a", timestamp=utcnow(),
                                       winston_probability=0.9, animal_present=True))
     assert db.last_event_at()["last_observation_at"] is not None
 
