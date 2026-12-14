@@ -2,7 +2,6 @@
 
 from datetime import timedelta
 
-import pytest
 
 from src.db import Database
 from src.observation import Observation, utcnow
