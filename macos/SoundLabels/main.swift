@@ -8,6 +8,7 @@
 // classifier ships with macOS 12+. Built on first use by
 // backend/src/sound_evidence.py; see that file for how hits become evidence.
 
+import CoreMedia
 import Foundation
 import SoundAnalysis
 
@@ -41,6 +42,9 @@ let minConfidence = args.count > 2 ? (Double(args[2]) ?? 0.3) : 0.3
 do {
     let analyzer = try SNAudioFileAnalyzer(url: URL(fileURLWithPath: args[1]))
     let request = try SNClassifySoundRequest(classifierIdentifier: .version1)
+    // A strap of bells jingles for well under a second. With the default
+    // ~3 s window it was heard as glass_clink / cutlery; 1 s keeps it a bell.
+    request.windowDuration = CMTime(seconds: 1.0, preferredTimescale: 48_000)
     request.overlapFactor = 0.5
     let collector = Collector(minConfidence: minConfidence)
     try analyzer.add(request, withObserver: collector)

@@ -8,7 +8,10 @@ bell, chime and dog_bark, with no model to download or train.
 Measured on the deployment Mac (2026-12-14): every camera records 48 kHz AAC;
 the camera that sees a door with bells heard bell/chime ≥ 0.5 in 9 of its
 last 40 clips. The bells also ring when a person opens that door, which is
-why actions.py never treats sound alone as a confirmed bell ring.
+why actions.py never treats sound alone as a confirmed bell ring. The helper
+listens in 1 s windows: with the default ~3 s the same jingle came out as
+glass_clink / cutlery_silverware. glass_clink is deliberately not a bell
+sound: the food-bowl camera hears it from the bowls in 1 of 5 clips.
 """
 
 from __future__ import annotations
