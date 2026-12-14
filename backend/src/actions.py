@@ -25,8 +25,8 @@ Boxes are [x0, y0, x1, y1] as fractions of the frame, origin top-left.
 **Never guess.** Every rule needs the evidence it names. A posture that is not
 clearly standing or lying produces no door action; bowls and potty need body
 pose keypoints, not just a box near the bowl; bells need the bell sound *and*
-the animal at the bells, and a person in the clip means someone opened the
-door, so no bell action at all.
+the animal waiting at the door before it, head up at the strap, and a person
+at the bell moment means someone opened the door, so no bell action at all.
 """
 
 from __future__ import annotations
@@ -246,19 +246,32 @@ class ActionDetector:
 
     def _bells(self, clip: ClipEvidence, region: Region) -> ActionEvent | None:
         s = self.settings
-        if clip.person_seen:
-            return None  # the bells also ring when a person opens the door
         heard = [h for h in clip.sounds if h.label in BELL_SOUNDS and h.confidence >= s.bell_confidence]
         if not heard:
             return None
+        first = min(h.t for h in heard)
+
+        def near_bell(f: FrameEvidence) -> bool:
+            return any(abs(f.t - h.t) <= s.bell_window_seconds for h in heard)
+
+        # A person opening the door rings the strap too, so a person *at the
+        # bell moment* vetoes it. A person later in the clip is what usually
+        # follows a real ring (someone comes to let him out), so it doesn't.
+        if any(f.person and near_bell(f) for f in clip.frames):
+            return None
+
+        # At the bells near the sound, with the head up at the strap: the top of
+        # the box at or above the strap's middle. Lying in front of an open door
+        # overlaps the bottom of the bells box (box top ~0.62 in replay; real
+        # rings 0.44-0.53).
+        strap_mid = (region.box[1] + region.box[3]) / 2
         near = [f for f in clip.frames
                 if f.animal_box is not None and _overlaps(f.animal_box, region.box)
-                and any(abs(f.t - h.t) <= s.bell_window_seconds for h in heard)]
+                and f.animal_box[1] <= strap_mid and near_bell(f)]
         # Replay case: a door with the strap on it swung open, the bells rang,
         # and the animal walked in through it a second later, over the bells box.
         # A ring to go out has the animal waiting there *before* the sound.
         waiting = self._waiting_area(clip, region)
-        first = min(h.t for h in heard)
         was_waiting = any(f.animal_box is not None and f.t <= first - s.bell_lead_seconds
                           and any(_overlaps(f.animal_box, w) for w in waiting) for f in clip.frames)
         if near and was_waiting:
