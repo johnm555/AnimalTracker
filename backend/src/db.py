@@ -432,6 +432,27 @@ class Database:
             return {"id": cur.lastrowid, "observation_id": observation_id, "label": label,
                     "reviewer": reviewer.strip(), "notes": notes.strip(), "reviewed_at": at}
 
+    def last_event_at(self) -> dict[str, Any]:
+        """When the poller last stored anything, straight from the database.
+
+        Read from the DB rather than from the poller's in-memory counters on
+        purpose: those reset on every restart, so a process that has been up for
+        a week with a dead poll loop still reports a plausible-looking status.
+        The stored rows are the only thing that proves work actually happened.
+        The database path is returned alongside, because the common way to be
+        wrong here is to read a *different* database than the one the service
+        writes to and conclude the system is dead.
+        """
+        def newest(table: str) -> str | None:
+            try:
+                return self._conn.execute(f"SELECT MAX(timestamp) FROM {table}").fetchone()[0]
+            except sqlite3.Error:
+                return None
+
+        return {"database": self.path,
+                "last_event_at": newest("processed_events"),
+                "last_observation_at": newest("observations")}
+
     # -- visiting animals (P4-30) -----------------------------------------
 
     def record_animal_sighting(self, sighting: Any) -> dict[str, Any]:

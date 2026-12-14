@@ -160,7 +160,11 @@ def check_db(r: Report, settings: dict | None) -> None:
     else:
         r.add(PASS, "database", f"{n} observations")
     # Stale copies left in the repo by older versions are a split-brain risk.
-    stale = [p.name for p in (BACKEND / "winston.db", BACKEND / "tracker.db") if p.exists()]
+    # Globbed rather than name-matched: the usual mistake is opening one of
+    # these by path and reading a database the service stopped writing to
+    # weeks ago, and renaming a file must not silently retire this warning.
+    stale = sorted(p.name for p in BACKEND.glob("*.db*")
+                   if p.is_file() and not p.name.endswith((".db-wal", ".db-shm")))
     if stale:
         r.add(WARN, "stale data in repo", f"backend/{', backend/'.join(stale)}: no longer read (data dir is used)",
               "delete them once you have confirmed the data dir copy is current")

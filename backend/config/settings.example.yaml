@@ -25,6 +25,9 @@ pipeline:
   enabled: true
   startup_lookback_minutes: 30
   max_attempts: 3
+  # /healthz reads "degraded" when no Ring event has been stored for this long.
+  # Cameras can be quiet for hours, so shorter values false-alarm on normal lulls.
+  stale_after_minutes: 360
 
 storage:
   archive_retention_hours: 72
