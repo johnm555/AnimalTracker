@@ -47,6 +47,9 @@ def test_box_posture_reads_pixel_shape():
     assert box_posture(STAND, 16 / 9, s) == STANDING
     assert box_posture(LIE, 16 / 9, s) == LYING
     assert box_posture((0.3, 0.5, 0.6, 0.9), 16 / 9, s) == UNKNOWN  # ≈0.75: in between, no call
+    # Measured: standing side-on ≈0.45 and lying end-on ≈0.9-1.0 are both no call.
+    assert box_posture((0.3, 0.6, 0.7, 0.92), 16 / 9, s) == UNKNOWN
+    assert box_posture((0.4, 0.5, 0.6, 0.85), 16 / 9, s) == UNKNOWN
 
 
 def test_standing_at_the_door():
@@ -109,6 +112,9 @@ def test_potty_reads_pose_posture_only():
     assert kinds(detect(clip("yard-cam", squat, zone="yard"))) == [("pooped", ("image",))]
     lift = [FrameEvidence(t, box, pose_posture=LEG_LIFT) for t in (0, 3)]
     assert kinds(detect(clip("yard-cam", lift, zone="yard"))) == [("peed", ("image",))]
+    # A short squat is a sit.
+    sit = [FrameEvidence(t, box, pose_posture=SQUATTING) for t in (0, 2)]
+    assert detect(clip("yard-cam", sit, zone="yard")) == []
     # A box alone, with no pose, is never read as potty.
     assert detect(clip("yard-cam", [FrameEvidence(t, box) for t in (0, 3)], zone="yard")) == []
 
