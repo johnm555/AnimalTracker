@@ -154,7 +154,7 @@ def test_bell_moments_bracket_each_confident_bell():
 
 
 def test_frames_at_the_bell_moment_confirm_a_ring_the_even_frames_missed(tmp_path):
-    """Replay case: bell at 6.0 s, evenly spaced frames at 0 / 5 / 9.9 s don't show him at the bells."""
+    """Bell at 6.0 s; the evenly spaced frames (0 / 5 / 9.9 s) show him waiting but never at the bells."""
     sent = []
     clip = tmp_path / "clip.mp4"
     clip.write_bytes(b"")
@@ -172,7 +172,10 @@ def test_frames_at_the_bell_moment_confirm_a_ring_the_even_frames_missed(tmp_pat
         return paths
 
     def read(p):
-        return VisionFrame(at_bells if p.name.startswith("b") else away, {}, False)
+        # Waiting at the door at 5.0 s (before the bell), at the bells only in the grabbed frames.
+        if p.name.startswith("b"):
+            return VisionFrame(at_bells, {}, False)
+        return VisionFrame(STAND_BOX if p.name == "frame-01.jpg" else away, {}, False)
 
     r = runner(read, sent, read_sound=lambda c: [SoundHit("chime", 0.93, 6.0)], grab=grab)
     events = r.run("doorbell", T0, frames(tmp_path, 3), offsets=[0.0, 5.0, 9.9], clip=clip)
