@@ -64,6 +64,15 @@ def test_lying_by_the_door():
         ("lying_at_door", ("image",))]
 
 
+def test_unreadable_frames_do_not_vote_against_a_clear_posture():
+    unclear = (0.3, 0.5, 0.6, 0.9)
+    frames = [FrameEvidence(0, LIE), FrameEvidence(1, unclear), FrameEvidence(2, LIE),
+              FrameEvidence(3, unclear), FrameEvidence(4, unclear), FrameEvidence(5, LIE)]
+    assert kinds(detect(clip("doorbell", frames))) == [("lying_at_door", ("image",))]
+    # ...but one readable frame is not enough.
+    assert detect(clip("doorbell", [FrameEvidence(0, LIE), FrameEvidence(2, unclear)])) == []
+
+
 def test_no_door_action_when_posture_is_unclear_or_too_brief():
     mixed = [FrameEvidence(0, STAND), FrameEvidence(2, LIE), FrameEvidence(4, (0.3, 0.5, 0.6, 0.9))]
     assert detect(clip("doorbell", mixed)) == []
