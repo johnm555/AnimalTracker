@@ -100,12 +100,17 @@ class ActionSettings:
     """Frames that must agree before a door, bowl or potty action counts."""
     posture_agreement: float = 0.6
     """Share of the animal's frames that must show the same posture."""
-    lying_max_ratio: float = 0.55
-    """Box height / width (in pixels) at or below this reads as lying."""
-    standing_min_ratio: float = 0.8
+    lying_max_ratio: float = 0.35
+    """Box height / width (in pixels) at or below this reads as lying. Only a
+    fallback when body pose gave no posture: a dog standing side-on measures
+    ~0.45 and one lying end-on ~0.9-1.0, so the band in between is no call."""
+    standing_min_ratio: float = 1.10
     """Box height / width (in pixels) at or above this reads as standing."""
     door_overlap: float = 0.5
     """Share of the animal's box that must be inside the door region."""
+    squat_min_seconds: float = 5.0
+    """A squat must last this long to count as pooping: a quick sit matches the
+    same joint shape."""
     bell_confidence: float = 0.5
     bell_window_seconds: float = 3.0
     """The animal must be at the bells within this long of the bell sound."""
@@ -262,6 +267,9 @@ class ActionDetector:
             return None
         posture = _majority([f.pose_posture or UNKNOWN for f in inside], s.posture_agreement)
         if posture == SQUATTING:
+            squats = [f for f in inside if f.pose_posture == SQUATTING]
+            if squats[-1].t - squats[0].t < s.squat_min_seconds:
+                return None
             return self._event(clip, "pooped", inside)
         if posture == LEG_LIFT:
             return self._event(clip, "peed", inside)
