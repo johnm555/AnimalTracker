@@ -23,7 +23,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
-from .actions import (LEG_LIFT, SQUATTING, STANDING, ActionDetector, ClipEvidence, FrameEvidence,
+from .actions import (LEG_LIFT, LYING, SQUATTING, STANDING, ActionDetector, ClipEvidence, FrameEvidence,
                       SoundHit)
 from .notification import ActionEvent
 from .state_machine import normalize_camera_id
@@ -47,37 +47,40 @@ def _joint(joints: dict[str, Point], *names: str) -> Point | None:
     return None
 
 
-def pose_posture(joints: dict[str, Point], box_height: float) -> str | None:
-    """standing | squatting | leg_lift from body-pose joints, or None when unclear.
+def pose_posture(joints: dict[str, Point], box: tuple[float, float, float, float]) -> str | None:
+    """standing | lying | squatting | leg_lift from body-pose joints, or None when unclear.
 
-    Heights are "how far above the paws", in units of the animal's box height
-    (y grows downwards). Lying is left to the box shape in actions.py: a
-    lying dog's paws are often hidden, so pose is not the better signal there.
+    Heights are "how far above the ground", in units of the animal's box
+    height (y grows downwards). The ground is the paws when Vision found them,
+    else the bottom of the box. Thresholds come from replaying 263 clips on
+    the deployment Mac (2026-12-14): lying at a door put the neck at
+    0.17-0.43; a walking stride lifts one back paw up to 0.48, so a leg lift
+    needs 0.40 and the potty rule also needs it in several frames.
     """
-    if box_height <= 0:
+    x0, y0, x1, y1 = box
+    h = y1 - y0
+    if h <= 0:
         return None
     lbp, rbp = _joint(joints, "left_back_paw"), _joint(joints, "right_back_paw")
-    hip = _joint(joints, "tail_top")
-    neck = _joint(joints, "neck")
     front = [p for p in (_joint(joints, "left_front_paw"), _joint(joints, "right_front_paw")) if p]
-    if not (lbp or rbp) or hip is None:
-        return None
+    hip, neck = _joint(joints, "tail_top"), _joint(joints, "neck")
 
-    # Leg lift: one back paw well off the ground compared with the other.
-    if lbp and rbp and abs(lbp[1] - rbp[1]) >= 0.25 * box_height:
+    if lbp and rbp and abs(lbp[1] - rbp[1]) >= 0.40 * h:
         return LEG_LIFT
-
-    back_paw_y = max(p[1] for p in (lbp, rbp) if p)
-    hip_height = (back_paw_y - hip[1]) / box_height
-    if neck is None or not front:
+    if neck is None:
         return None
-    front_paw_y = max(p[1] for p in front)
-    neck_height = (front_paw_y - neck[1]) / box_height
+    front_ground = max(p[1] for p in front) if front else y1
+    back_ground = max(p[1] for p in (lbp, rbp) if p) if (lbp or rbp) else y1
+    neck_h = (front_ground - neck[1]) / h
+    hip_h = (back_ground - hip[1]) / h if hip is not None else None
 
-    # Squat: hips dropped close to the back paws while the front stays up.
-    if hip_height <= 0.25 and neck_height >= 0.45:
-        return SQUATTING
-    if hip_height >= 0.45 and neck_height >= 0.45:
+    if neck_h < 0.45 and (hip_h is None or hip_h < 0.30):
+        return LYING
+    if hip_h is None:
+        return None
+    if hip_h <= 0.25 and neck_h >= 0.45:
+        return SQUATTING  # also a sit: actions.py needs it to last before calling it potty
+    if hip_h >= 0.45 and neck_h >= 0.45:
         return STANDING
     return None
 
@@ -91,7 +94,8 @@ def normalize_joint_name(name: str) -> str:
     for prefix in ("animal_joint_", "vn_animal_body_pose_observation_joint_name_"):
         if n.startswith(prefix):
             n = n[len(prefix):]
-    return n
+    # Vision's neck joint is spelled "animal_joint_heck" (VNAnimalBodyPoseObservationJointNameNeck).
+    return "neck" if n == "heck" else n
 
 
 # --------------------------------------------------------------------------- #
@@ -167,7 +171,7 @@ class VisionEvidence:
 def frame_evidence(t: float, vf: VisionFrame) -> FrameEvidence:
     posture = None
     if vf.animal_box is not None and vf.joints:
-        posture = pose_posture(vf.joints, vf.animal_box[3] - vf.animal_box[1])
+        posture = pose_posture(vf.joints, vf.animal_box)
     return FrameEvidence(t=t, animal_box=vf.animal_box, keypoints=dict(vf.joints),
                          pose_posture=posture, person=vf.person)
 
