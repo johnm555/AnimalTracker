@@ -99,10 +99,11 @@ class NotificationPolicy:
         self.muted_until: datetime | None = None
 
     def decide(self, event: TransitionEvent, now: datetime | None = None,
-               *, delivery_time: datetime | None = None) -> NotificationDecision:
+               *, delivery_time: datetime | None = None,
+               camera_id: str | None = None) -> NotificationDecision:
         cfg = self.config
         now = parse_timestamp(now) if now else event.arrived_at
-        title, body = self._describe(event)
+        title, body = self._describe(event, camera_id)
         key = (event.from_zone, event.to_zone)
 
         if event.confidence < cfg.min_confidence:
@@ -139,14 +140,16 @@ class NotificationPolicy:
 
     # -- helpers -----------------------------------------------------------
 
-    def _describe(self, event: TransitionEvent) -> tuple[str, str]:
+    def _describe(self, event: TransitionEvent, camera_id: str | None = None) -> tuple[str, str]:
+        name = self.config.animal_name
         to = self.label(event.to_zone)
+        details = [local_clock(event.arrived_at)]
+        if camera_id:
+            details.append(f"seen on {camera_label(camera_id)}")
         if event.is_initial_sighting:
-            return f"{self.config.animal_name} spotted", f"{self.config.animal_name} is in the {to}."
+            return f"{name} spotted", f"In the {to} · " + " · ".join(details)
         frm = self.label(event.from_zone or "")
-        if event.to_zone in self.config.high_priority_zones:
-            return f"{self.config.animal_name} is in the {to}", f"Moved from the {frm} to the {to}. Street-adjacent."
-        return f"{self.config.animal_name} → {to}", f"Moved from the {frm} to the {to}."
+        return f"{name} is in the {to}", f"From the {frm} · " + " · ".join(details)
 
     def label(self, zone: str) -> str:
         return self.config.zone_labels.get(zone, zone.replace("-", " "))
@@ -161,6 +164,27 @@ class NotificationPolicy:
         return t >= s or t < e  # wraps midnight
 
 
+def local_clock(dt: datetime) -> str:
+    """"4:34 PM" in the Mac's local time zone: texts are read by people, not parsed."""
+    t = dt.astimezone()
+    return f"{t.hour % 12 or 12}:{t.minute:02d} {'AM' if t.hour < 12 else 'PM'}"
+
+
+def camera_label(camera_id: str) -> str:
+    return camera_id.replace("-", " ")
+
+
+def labels_from_topology(topology: Any) -> dict[str, str]:
+    """Zone descriptions from cameras.yaml as text labels ("Side deck" → "side deck")."""
+    out: dict[str, str] = {}
+    for zone_id, zone in getattr(topology, "zones", {}).items():
+        d = (getattr(zone, "description", "") or "").strip()
+        if d:
+            # Lower-case only a capitalised first word, never an acronym ("TV room").
+            out[zone_id] = d[0].lower() + d[1:] if not d[:2].isupper() else d
+    return out
+
+
 def _parse_time(v: str | None) -> dtime | None:
     if not v:
         return None
@@ -172,7 +196,8 @@ def _parse_time(v: str | None) -> dtime | None:
 # Payload
 # --------------------------------------------------------------------------- #
 
-def build_payload(event: TransitionEvent, decision: NotificationDecision) -> dict[str, Any]:
+def build_payload(event: TransitionEvent, decision: NotificationDecision,
+                  camera_id: str | None = None) -> dict[str, Any]:
     """One payload for all backends. Matches what the Watch app decodes."""
     aps: dict[str, Any] = {
         "category": APNS_CATEGORY,
@@ -195,6 +220,7 @@ def build_payload(event: TransitionEvent, decision: NotificationDecision) -> dic
             "departed_at": event.departed_at.isoformat() if event.departed_at else None,
             "confidence": round(event.confidence, 3),
             "transition_id": event.id,
+            "camera_id": camera_id,
         },
     }
 
@@ -360,13 +386,18 @@ class IMessageSender:
     name = "imessage"
 
     def __init__(self, recipient: str, *, animal_name: str = "Winston", settle_seconds: float = 300.0,
+                 bounce_seconds: float = 120.0, zone_labels: dict[str, str] | None = None,
                  notifier: "NotificationService | None" = None) -> None:
         self.recipient = recipient
         self.animal_name = animal_name
+        self.bounce_seconds = bounce_seconds
+        """A move that comes straight back within this many seconds is edge jitter, not a trip."""
+        self.zone_labels = dict(zone_labels or {})
         if not recipient:
             raise ValueError("iMessage recipient (phone number or Apple ID email) is required")
         self.settle_seconds = settle_seconds
         self._journey: list[tuple[TransitionEvent, NotificationDecision]] = []
+        self._journey_cameras: dict[int, str] = {}
         self._settle_timer: threading.Timer | None = None
         self._lock = threading.Lock()
         self._notifier: NotificationService | None = notifier
@@ -376,11 +407,17 @@ class IMessageSender:
         self._cmd_thread: threading.Thread | None = None
 
     @classmethod
-    def from_settings(cls, d: dict[str, Any], *, animal_name: str = "Winston") -> "IMessageSender":
+    def from_settings(cls, d: dict[str, Any], *, animal_name: str = "Winston",
+                      zone_labels: dict[str, str] | None = None) -> "IMessageSender":
         env_var = d.get("recipient_env", "IMESSAGE_RECIPIENT")
         recipient = os.environ.get(env_var, d.get("recipient", ""))
         settle = float(d.get("settle_seconds", 300))
-        return cls(recipient, animal_name=animal_name, settle_seconds=settle)
+        bounce = float(d.get("bounce_seconds", 120))
+        return cls(recipient, animal_name=animal_name, settle_seconds=settle,
+                   bounce_seconds=bounce, zone_labels=zone_labels)
+
+    def label(self, zone: str | None) -> str:
+        return self.zone_labels.get(zone or "", _zone_label(zone))
 
     def set_notifier(self, notifier: "NotificationService") -> None:
         """Called after NotificationService is constructed (circular ref)."""
@@ -413,6 +450,7 @@ class IMessageSender:
             arrived_at=parse_timestamp(w["arrived_at"]) if w.get("arrived_at") else utcnow(),
             confidence=w.get("confidence", 0.0),
         )
+        camera_id = w.get("camera_id")
 
         # High-priority: send immediately AND include in journey summary.
         if decision.type == HIGH_PRIORITY:
@@ -423,6 +461,8 @@ class IMessageSender:
         # Buffer normal transitions for journey summarization.
         with self._lock:
             self._journey.append((event, decision))
+            if camera_id:
+                self._journey_cameras[id(event)] = camera_id
             # Reset the settle timer.
             if self._settle_timer is not None:
                 self._settle_timer.cancel()
@@ -436,32 +476,54 @@ class IMessageSender:
             if not self._journey:
                 return
             steps = list(self._journey)
+            cameras = dict(self._journey_cameras)
             self._journey.clear()
+            self._journey_cameras.clear()
             self._settle_timer = None
 
-        # Build journey summary.
-        zones = [steps[0][0].from_zone] if steps[0][0].from_zone else []
-        for event, _ in steps:
-            zones.append(event.to_zone)
-
-        settled_zone = zones[-1]
-        confidence = steps[-1][0].confidence
-
-        if len(zones) <= 2:
-            # Simple A → B move.
-            route = " → ".join(_zone_label(z) for z in zones if z)
-            text = f"🐾 {self.animal_name} settled: {route}"
-        else:
-            # Multi-step journey.
-            route = " → ".join(_zone_label(z) for z in zones if z)
-            text = f"🐾 {self.animal_name} settled in the {_zone_label(settled_zone)}\nRoute: {route}"
-
-        text += f"\n({confidence:.0%} confidence)"
-
+        text = self.journey_text(steps, cameras)
+        if text is None:
+            log.info("iMessage journey dropped: only quick back-and-forth moves")
+            return
         try:
             self._send_text(text)
         except Exception as e:
             log.error("iMessage journey summary failed: %s", e)
+
+    def journey_text(self, steps: list[tuple[TransitionEvent, NotificationDecision]],
+                     cameras: dict[int, str] | None = None) -> str | None:
+        """One short text for a settled journey, or None when nothing really changed.
+
+        A move straight back to where it started within ``bounce_seconds``
+        (A → B → A) is a pair of sightings at the edge of two cameras: both
+        steps are dropped. If the journey ends where it began, nothing is sent.
+        """
+        cameras = cameras or {}
+        kept: list[TransitionEvent] = []
+        for event, _ in steps:
+            prev = kept[-1] if kept else None
+            if (prev is not None and prev.from_zone is not None
+                    and event.to_zone == prev.from_zone
+                    and (event.arrived_at - prev.arrived_at).total_seconds() <= self.bounce_seconds):
+                kept.pop()
+                continue
+            kept.append(event)
+        if not kept:
+            return None
+        start, last = kept[0].from_zone, kept[-1]
+        if start is not None and last.to_zone == start:
+            return None
+
+        lines = [f"🐾 {self.animal_name} settled in the {self.label(last.to_zone)} · {local_clock(last.arrived_at)}"]
+        via = [self.label(e.to_zone) for e in kept[:-1]]
+        if via:
+            lines.append("via the " + ", ".join(via))
+        elif start is not None:
+            lines.append(f"from the {self.label(start)}")
+        camera = cameras.get(id(last))
+        if camera:
+            lines.append(f"seen on {camera_label(camera)}")
+        return "\n".join(lines)
 
     def _send_text(self, text: str) -> None:
         import subprocess
@@ -573,7 +635,7 @@ class IMessageSender:
             if self._journey:
                 zones = [self._journey[0][0].from_zone or "?"]
                 zones += [e.to_zone for e, _ in self._journey]
-                parts.append(f"  Moving: {' → '.join(_zone_label(z) for z in zones)}")
+                parts.append(f"  Moving: {' → '.join(self.label(z) for z in zones)}")
             else:
                 parts.append("  Settled (no active journey)")
         parts.append("\nCommands: mute | unmute | mute <min> | on | off | status")
@@ -585,7 +647,8 @@ def _zone_label(zone: str | None) -> str:
 
 
 def sender_from_settings(d: dict[str, Any] | None, db: Database | None = None, *,
-                         animal_name: str = "Winston") -> Sender:
+                         animal_name: str = "Winston",
+                         zone_labels: dict[str, str] | None = None) -> Sender:
     d = d or {}
     backend = d.get("backend", "log")
     if backend == "pushover":
@@ -595,7 +658,8 @@ def sender_from_settings(d: dict[str, Any] | None, db: Database | None = None, *
     if backend == "apns":
         return APNsSender.from_settings(d.get("apns") or {}, db)
     if backend == "imessage":
-        return IMessageSender.from_settings(d.get("imessage") or {}, animal_name=animal_name)
+        return IMessageSender.from_settings(d.get("imessage") or {}, animal_name=animal_name,
+                                            zone_labels=zone_labels)
     if backend != "log":
         raise ValueError(f"unknown notification backend '{backend}' (log | pushover | apns | imessage)")
     return LogSender()
@@ -648,9 +712,21 @@ class NotificationService:
             if w.get("zone"):
                 self.policy.seed_last_sent(w.get("from_zone"), w["zone"], n["sent_at"])
 
+    def _camera_for(self, event: TransitionEvent) -> str | None:
+        """The camera behind the sighting that confirmed the move, if it is stored."""
+        if self.db is None or not event.observation_ids:
+            return None
+        try:
+            obs = self.db.get_observation(event.observation_ids[-1])
+        except Exception as e:  # a lookup must never block an alert
+            log.debug("camera lookup failed: %s", e)
+            return None
+        return obs.camera_id if obs is not None else None
+
     def handle_transition(self, event: TransitionEvent, now: datetime | None = None) -> NotificationDecision:
-        decision = self.policy.decide(event, now)
-        payload = build_payload(event, decision)
+        camera_id = self._camera_for(event)
+        decision = self.policy.decide(event, now, camera_id=camera_id)
+        payload = build_payload(event, decision, camera_id)
         success, error = True, None
         if decision.should_send:
             try:

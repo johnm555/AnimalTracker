@@ -97,7 +97,8 @@ notifications:
   imessage:
     recipient_env: IMESSAGE_RECIPIENT
     recipient: ""           # phone number or Apple ID email
-    settle_seconds: 300
+    settle_seconds: 300     # one "settled" text once moves stop for this long
+    bounce_seconds: 120     # A → B → A within this window is camera jitter: not texted
 
 stats:
   inside_zones: [kitchen, living-room]

@@ -9,7 +9,7 @@ and mirrored, minus `aps`, by Pushover. **Change both sides together.**
 ```json
 {
   "aps": {
-    "alert": { "title": "Max is in the driveway", "body": "Moved from the side yard to the driveway. Street-adjacent." },
+    "alert": { "title": "Max is in the driveway", "body": "From the side yard · 2:04 PM · seen on driveway cam" },
     "sound": "default",
     "interruption-level": "time-sensitive",
     "relevance-score": 1.0,
@@ -23,7 +23,8 @@ and mirrored, minus `aps`, by Pushover. **Change both sides together.**
     "arrived_at": "2026-09-20T14:04:31+00:00",
     "departed_at": "2026-09-20T14:04:20+00:00",
     "confidence": 0.93,
-    "transition_id": 42
+    "transition_id": 42,
+    "camera_id": "driveway-cam"
   }
 }
 ```
@@ -53,9 +54,14 @@ tracker alert into one stack. APNs headers: `apns-push-type` alert/background,
 | `departed_at` | ISO-8601 UTC \| null | last sighting in `from_zone` |
 | `confidence` | 0–1, 3 dp | transition confidence (already includes topology penalties) |
 | `transition_id` | int \| null | row id in `transitions`; null only in dry runs |
+| `camera_id` | string \| null | camera behind the sighting that confirmed the move; null when not stored |
 
 Zone display names: the watch app maps ids → labels itself
-(`ZoneLabel.swift`); the backend's `zone_labels` setting is only for alert text.
+(`ZoneLabel.swift`). Alert text uses each zone's `description` from
+`cameras.yaml`, overridden by the `notifications.zone_labels` setting.
+
+Alert copy is plain: place, local clock time, and the camera when known. It never
+carries a confidence percentage or a guess about danger.
 
 ## Watch app expectations
 
