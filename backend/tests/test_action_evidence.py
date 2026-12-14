@@ -5,44 +5,54 @@ from datetime import datetime, timezone
 from PIL import Image
 
 from src.action_evidence import ActionRunner, VisionFrame, normalize_joint_name, pose_posture
-from src.actions import LEG_LIFT, SQUATTING, STANDING, ActionDetector, ActionSettings, SoundHit, parse_regions
+from src.actions import LEG_LIFT, LYING, SQUATTING, STANDING, ActionDetector, ActionSettings, SoundHit, parse_regions
 
 T0 = datetime(2026, 12, 1, 18, 0, tzinfo=timezone.utc)
-BOX_H = 0.5
+BOX = (0.25, 0.45, 0.7, 0.95)  # top-left fractions; height 0.5
 
 
 def joints(**pts):
-    return {k: v for k, v in pts.items()}
+    return dict(pts)
 
 
 def test_joint_names_from_vision_are_normalised():
     assert normalize_joint_name("animal_joint_left_back_paw") == "left_back_paw"
     assert normalize_joint_name("leftBackPaw") == "left_back_paw"
     assert normalize_joint_name("nose") == "nose"
+    # Apple spells the neck joint "heck"; without this no posture is ever read.
+    assert normalize_joint_name("animal_joint_heck") == "neck"
 
 
 def test_standing_dog():
     j = joints(neck=(0.3, 0.5), tail_top=(0.6, 0.5), left_front_paw=(0.3, 0.9), right_front_paw=(0.32, 0.9),
                left_back_paw=(0.6, 0.9), right_back_paw=(0.62, 0.9))
-    assert pose_posture(j, BOX_H) == STANDING
+    assert pose_posture(j, BOX) == STANDING
+
+
+def test_lying_dog_has_a_low_neck_even_with_paws_hidden():
+    # Measured lying at a door: neck 0.17-0.43 of box height above the ground.
+    assert pose_posture(joints(neck=(0.3, 0.8), tail_top=(0.6, 0.88)), BOX) == LYING
+    assert pose_posture(joints(neck=(0.3, 0.8)), BOX) == LYING
 
 
 def test_squatting_dog_has_hips_down_and_front_up():
     j = joints(neck=(0.3, 0.5), tail_top=(0.55, 0.82), left_front_paw=(0.3, 0.9),
                left_back_paw=(0.52, 0.9), right_back_paw=(0.54, 0.9))
-    assert pose_posture(j, BOX_H) == SQUATTING
+    assert pose_posture(j, BOX) == SQUATTING
 
 
-def test_leg_lift_has_one_back_paw_high():
-    j = joints(neck=(0.3, 0.5), tail_top=(0.6, 0.5), left_front_paw=(0.3, 0.9),
-               left_back_paw=(0.6, 0.9), right_back_paw=(0.66, 0.7))
-    assert pose_posture(j, BOX_H) == LEG_LIFT
+def test_leg_lift_needs_one_back_paw_well_up():
+    base = dict(neck=(0.3, 0.5), tail_top=(0.6, 0.5), left_front_paw=(0.3, 0.9), left_back_paw=(0.6, 0.9))
+    assert pose_posture(joints(**base, right_back_paw=(0.66, 0.65)), BOX) == LEG_LIFT
+    # A walking stride lifts a back paw too (here 0.30 of box height): not a leg lift.
+    assert pose_posture(joints(**base, right_back_paw=(0.66, 0.75)), BOX) == STANDING
 
 
 def test_too_few_joints_is_no_call():
-    assert pose_posture(joints(nose=(0.3, 0.5)), BOX_H) is None
-    assert pose_posture(joints(tail_top=(0.6, 0.5), left_back_paw=(0.6, 0.9)), BOX_H) is None
-    assert pose_posture({}, 0) is None
+    assert pose_posture(joints(nose=(0.3, 0.5)), BOX) is None
+    assert pose_posture(joints(tail_top=(0.6, 0.5), left_back_paw=(0.6, 0.9)), BOX) is None
+    assert pose_posture(joints(neck=(0.3, 0.5)), BOX) is None  # neck up, no hips: unclear
+    assert pose_posture({}, (0, 0.5, 1, 0.5)) is None
 
 
 def frames(tmp_path, n):
