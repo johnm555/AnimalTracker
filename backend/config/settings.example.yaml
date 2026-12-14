@@ -100,6 +100,16 @@ notifications:
     settle_seconds: 300     # one "settled" text once moves stop for this long
     bounce_seconds: 120     # A → B → A within this window is camera jitter: not texted
 
+actions:                  # action alerts; regions live in cameras.yaml under `actions:`
+  enabled: false
+  min_frames: 2           # frames that must agree for door / bowl / potty
+  posture_agreement: 0.6  # share of frames that must show the same posture
+  lying_max_ratio: 0.55   # box height/width in pixels at or below this = lying
+  standing_min_ratio: 0.8 # ... at or above this = standing
+  door_overlap: 0.5       # share of the animal's box inside the door region
+  bell_confidence: 0.5    # SoundAnalysis confidence for a bell / chime label
+  bell_window_seconds: 3  # animal at the bells within this long of the sound
+
 stats:
   inside_zones: [kitchen, living-room]
   ambiguous_zones: [front-door]

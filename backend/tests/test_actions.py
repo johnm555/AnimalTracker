@@ -1,0 +1,122 @@
+"""Action rules: geometry over evidence, and no action without the evidence it names."""
+
+from datetime import datetime, timezone
+
+import pytest
+
+from src.actions import (LEG_LIFT, LYING, SQUATTING, STANDING, UNKNOWN, ActionDetector, ActionSettings,
+                         ClipEvidence, FrameEvidence, Region, SoundHit, box_posture, parse_regions)
+
+T0 = datetime(2026, 12, 1, 18, 0, tzinfo=timezone.utc)
+
+REGIONS = parse_regions({"actions": {
+    "Doorbell": [{"kind": "door", "box": [0.3, 0.2, 0.7, 1.0]},
+                 {"kind": "bells", "box": [0.44, 0.41, 0.47, 0.64]}],
+    "kitchen-cam": [{"kind": "water", "box": [0.48, 0.73, 0.55, 0.90]},
+                    {"kind": "food", "box": [0.55, 0.73, 0.62, 0.90]}],
+    "yard-cam": [{"kind": "potty", "box": [0.1, 0.5, 0.6, 1.0]}],
+}})
+
+# Boxes on a 16:9 frame. Standing: tall-ish; lying: long and low.
+STAND = (0.42, 0.30, 0.58, 0.95)   # h/w in px = 0.65 / (0.16*16/9) ≈ 2.3
+LIE = (0.32, 0.75, 0.68, 0.95)     # 0.20 / (0.36*16/9) ≈ 0.31
+
+
+def clip(camera, frames, sounds=(), zone="front-door"):
+    return ClipEvidence(camera_id=camera, zone=zone, started_at=T0, frames=list(frames), sounds=list(sounds))
+
+
+def detect(c, **kw):
+    return ActionDetector(REGIONS, ActionSettings(enabled=True, **kw)).detect(c)
+
+
+def kinds(events):
+    return [(e.kind, e.evidence) for e in events]
+
+
+def test_parse_regions_normalises_cameras_and_validates():
+    assert "doorbell" in REGIONS and REGIONS["doorbell"][0] == Region("door", (0.3, 0.2, 0.7, 1.0))
+    with pytest.raises(ValueError):
+        parse_regions({"actions": {"cam": [{"kind": "sofa", "box": [0, 0, 1, 1]}]}})
+    with pytest.raises(ValueError):
+        parse_regions({"actions": {"cam": [{"kind": "door", "box": [0.5, 0, 0.4, 1]}]}})
+
+
+def test_box_posture_reads_pixel_shape():
+    s = ActionSettings()
+    assert box_posture(STAND, 16 / 9, s) == STANDING
+    assert box_posture(LIE, 16 / 9, s) == LYING
+    assert box_posture((0.3, 0.5, 0.6, 0.9), 16 / 9, s) == UNKNOWN  # ≈0.75: in between, no call
+
+
+def test_standing_at_the_door():
+    events = detect(clip("doorbell", [FrameEvidence(t, STAND) for t in (0, 2, 4)]))
+    assert kinds(events) == [("standing_at_door", ("image",))]
+    assert events[0].duration_seconds == 4 and events[0].zone == "front-door"
+    assert events[0].camera_id == "doorbell"
+
+
+def test_lying_by_the_door():
+    assert kinds(detect(clip("doorbell", [FrameEvidence(t, LIE) for t in (0, 2, 4)]))) == [
+        ("lying_at_door", ("image",))]
+
+
+def test_no_door_action_when_posture_is_unclear_or_too_brief():
+    mixed = [FrameEvidence(0, STAND), FrameEvidence(2, LIE), FrameEvidence(4, (0.3, 0.5, 0.6, 0.9))]
+    assert detect(clip("doorbell", mixed)) == []
+    assert detect(clip("doorbell", [FrameEvidence(0, STAND)])) == []
+
+
+def test_a_person_in_the_clip_means_no_door_or_bell_action():
+    frames = [FrameEvidence(t, STAND, person=(t == 2)) for t in (0, 2, 4)]
+    assert detect(clip("doorbell", frames, [SoundHit("chime", 0.9, 2)])) == []
+
+
+def test_bells_heard_and_seen_are_confirmed_and_replace_the_door_action():
+    frames = [FrameEvidence(t, STAND) for t in (0, 2, 4)]
+    events = detect(clip("doorbell", frames, [SoundHit("chime", 0.93, 2.5)]))
+    assert kinds(events) == [("rang_bells", ("image", "sound"))]
+
+
+def test_bells_heard_but_not_seen_are_unconfirmed():
+    far = (0.0, 0.0, 0.1, 0.2)
+    events = detect(clip("doorbell", [FrameEvidence(t, far) for t in (0, 2)], [SoundHit("bell", 0.8, 1)]))
+    assert kinds(events) == [("rang_bells", ("sound",))]
+
+
+def test_quiet_or_unrelated_sounds_ring_nothing():
+    frames = [FrameEvidence(t, STAND) for t in (0, 2, 4)]
+    assert kinds(detect(clip("doorbell", frames, [SoundHit("chime", 0.3, 2)]))) == [
+        ("standing_at_door", ("image",))]
+    assert kinds(detect(clip("doorbell", frames, [SoundHit("dog_bark", 0.9, 2)]))) == [
+        ("standing_at_door", ("image",))]
+
+
+def test_bowls_need_the_nose_in_the_bowl_not_just_a_box_nearby():
+    box = (0.45, 0.6, 0.65, 0.95)
+    nose_in_water = {"nose": (0.50, 0.80)}
+    drinking = [FrameEvidence(t, box, nose_in_water) for t in (0, 30, 95)]
+    events = detect(clip("kitchen-cam", drinking, zone="kitchen"))
+    assert kinds(events) == [("drinking", ("image",))] and events[0].duration_seconds == 95
+    eating = [FrameEvidence(t, box, {"nose": (0.58, 0.85)}) for t in (0, 10)]
+    assert kinds(detect(clip("kitchen-cam", eating, zone="kitchen"))) == [("eating", ("image",))]
+    assert detect(clip("kitchen-cam", [FrameEvidence(t, box) for t in (0, 10)], zone="kitchen")) == []
+
+
+def test_potty_reads_pose_posture_only():
+    box = (0.2, 0.6, 0.4, 0.9)
+    squat = [FrameEvidence(t, box, pose_posture=SQUATTING) for t in (0, 3, 6)]
+    assert kinds(detect(clip("yard-cam", squat, zone="yard"))) == [("pooped", ("image",))]
+    lift = [FrameEvidence(t, box, pose_posture=LEG_LIFT) for t in (0, 3)]
+    assert kinds(detect(clip("yard-cam", lift, zone="yard"))) == [("peed", ("image",))]
+    # A box alone, with no pose, is never read as potty.
+    assert detect(clip("yard-cam", [FrameEvidence(t, box) for t in (0, 3)], zone="yard")) == []
+
+
+def test_cameras_without_regions_detect_nothing():
+    assert detect(clip("garden-cam", [FrameEvidence(t, STAND) for t in (0, 2)])) == []
+
+
+def test_settings_from_yaml():
+    s = ActionSettings.from_settings({"actions": {"enabled": True, "min_frames": 3, "bell_confidence": 0.7}})
+    assert s.enabled and s.min_frames == 3 and s.bell_confidence == 0.7
