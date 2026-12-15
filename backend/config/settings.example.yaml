@@ -100,6 +100,19 @@ notifications:
     settle_seconds: 300     # one "settled" text once moves stop for this long
     bounce_seconds: 120     # A → B → A within this window is camera jitter: not texted
 
+actions:                  # action alerts; regions live in cameras.yaml under `actions:`
+  enabled: false
+  sound: true             # Apple SoundAnalysis on the clip's audio (macOS + swiftc)
+  min_frames: 2           # frames that must agree for door / bowl / potty
+  posture_agreement: 0.6  # share of frames that must show the same posture
+  lying_max_ratio: 0.35   # box fallback when pose gives no posture: height/width in px <= this = lying
+  standing_min_ratio: 1.10 # ... >= this = standing (side-on standing is ~0.45, so box alone is weak)
+  squat_min_seconds: 5    # a squat shorter than this is a sit, not a poop
+  door_overlap: 0.5       # share of the animal's box inside the door region
+  bell_confidence: 0.5    # SoundAnalysis confidence for a bell / chime label
+  bell_window_seconds: 3  # animal at the bells within this long of the sound
+  bell_lead_seconds: 1    # ...and already waiting at the door this long before the first bell
+
 stats:
   inside_zones: [kitchen, living-room]
   ambiguous_zones: [front-door]
