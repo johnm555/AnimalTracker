@@ -159,3 +159,16 @@ def test_cameras_without_regions_detect_nothing():
 def test_settings_from_yaml():
     s = ActionSettings.from_settings({"actions": {"enabled": True, "min_frames": 3, "bell_confidence": 0.7}})
     assert s.enabled and s.min_frames == 3 and s.bell_confidence == 0.7
+
+
+def test_a_door_label_names_the_place_for_door_and_bells():
+    regions = parse_regions({"actions": {"doorbell": [
+        {"kind": "door", "box": [0.3, 0.2, 0.7, 1.0], "label": "back door"},
+        {"kind": "bells", "box": [0.44, 0.41, 0.47, 0.64]}]}})
+    frames = [FrameEvidence(t, STAND) for t in (0, 2, 4)]
+    rang = ActionDetector(regions, ActionSettings(enabled=True)).detect(
+        clip("doorbell", frames, [SoundHit("chime", 0.93, 2.5)]))
+    assert [(e.kind, e.place) for e in rang] == [("rang_bells", "back door")]
+    waiting = ActionDetector(regions, ActionSettings(enabled=True)).detect(clip("doorbell", frames))
+    assert [(e.kind, e.place) for e in waiting] == [("standing_at_door", "back door")]
+    assert all(e.place is None for e in detect(clip("doorbell", frames)))

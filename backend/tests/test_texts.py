@@ -205,3 +205,14 @@ def test_service_records_actions_without_a_transition(tmp_path):
     rows = db.list_notifications()
     assert len(rows) == 1 and rows[0]["payload"]["action"]["kind"] == "drinking"
     db.close()
+
+
+def test_a_named_place_replaces_the_zone_in_action_texts():
+    p = policy()
+    d = p.decide_action(action("rang_bells", zone="kitchen", evidence=("image", "sound"), place="back door"),
+                        delivery_time=T0)
+    assert d.body.startswith("By the back door · ")
+    payload = build_action_payload(action("drinking", place="water bowl"), d)
+    assert payload["action"]["place"] == "water bowl"
+    assert p.decide_action(action("drinking", zone="kitchen", seconds=900, place="water bowl"),
+                           delivery_time=T0).body.startswith("At the water bowl · ")

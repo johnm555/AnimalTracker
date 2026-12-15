@@ -32,7 +32,7 @@ at the bell moment means someone opened the door, so no bell action at all.
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -59,6 +59,8 @@ STANDING, LYING, SQUATTING, LEG_LIFT, UNKNOWN = "standing", "lying", "squatting"
 class Region:
     kind: str
     box: Box
+    label: str | None = None
+    """Owner's name for the spot, used in texts ("By the back door")."""
 
     def contains(self, x: float, y: float) -> bool:
         x0, y0, x1, y1 = self.box
@@ -88,7 +90,8 @@ def parse_regions(data: dict[str, Any] | None) -> dict[str, list[Region]]:
             box = tuple(float(v) for v in spec.get("box") or ())
             if len(box) != 4 or not (0 <= box[0] < box[2] <= 1 and 0 <= box[1] < box[3] <= 1):
                 raise ValueError(f"actions.{camera}.{kind}: box must be [x0, y0, x1, y1] fractions, x0<x1, y0<y1")
-            regions.append(Region(kind, box))  # type: ignore[arg-type]
+            label = str(spec["label"]).strip() if spec.get("label") else None
+            regions.append(Region(kind, box, label))  # type: ignore[arg-type]
         out[normalize_camera_id(camera)] = regions
     return out
 
@@ -209,12 +212,15 @@ class ActionDetector:
         if not regions:
             return []
         out: list[ActionEvent] = []
+        # Bells hang on a door, so one label on either names both.
+        door_label = next((r.label for r in regions if r.kind in ("door", "bells") and r.label), None)
         for region in regions:
             rule = {"bells": self._bells, "door": self._door,
                     "water": self._bowl, "food": self._bowl, "potty": self._potty}[region.kind]
             event = rule(clip, region)
             if event is not None:
-                out.append(event)
+                place = region.label or (door_label if region.kind in ("door", "bells") else None)
+                out.append(replace(event, place=place) if place else event)
         # Ringing the bells at a door says more than waiting at it.
         if any(e.kind == "rang_bells" and len(e.evidence) > 1 for e in out):
             out = [e for e in out if e.kind not in ("standing_at_door", "lying_at_door")]

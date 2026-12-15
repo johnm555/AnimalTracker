@@ -120,6 +120,7 @@ block, so a client that only knows zone changes shows them as plain alerts.
     "zone": "front-door",
     "at": "2026-12-01T00:34:00+00:00",
     "camera_id": "doorbell",
+    "place": "front door",
     "duration_seconds": null,
     "evidence": ["image", "sound"]
   }

@@ -71,6 +71,9 @@ class ActionEvent:
     camera_id: str | None = None
     duration_seconds: float | None = None
     evidence: tuple[str, ...] = ("image",)
+    place: str | None = None
+    """Owner's name for the spot (e.g. "back door"), from the region's `label`.
+    Texts say "By the back door" instead of naming the zone."""
 
 
 @dataclass(frozen=True)
@@ -212,8 +215,12 @@ class NotificationPolicy:
 
     def _describe_action(self, event: ActionEvent, copy: ActionCopy) -> tuple[str, str]:
         title = f"{copy.emoji} {self.config.animal_name} {copy.phrase}"
-        details = [f"{'By' if 'door' in event.kind or event.kind == 'rang_bells' else 'In'} "
-                   f"the {self.label(event.zone)}", local_clock(event.at)]
+        by = "door" in event.kind or event.kind == "rang_bells"
+        if event.place:
+            where = f"{'By' if by else 'At'} the {event.place}"
+        else:
+            where = f"{'By' if by else 'In'} the {self.label(event.zone)}"
+        details = [where, local_clock(event.at)]
         if event.duration_seconds:
             minutes = round(event.duration_seconds / 60)
             details.append(f"{minutes} min" if minutes >= 1 else f"{round(event.duration_seconds)} s")
@@ -324,6 +331,7 @@ def build_action_payload(event: ActionEvent, decision: NotificationDecision) -> 
         "zone": event.zone,
         "at": event.at.isoformat(),
         "camera_id": event.camera_id,
+        "place": event.place,
         "duration_seconds": event.duration_seconds,
         "evidence": list(event.evidence),
     }
