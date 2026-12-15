@@ -193,6 +193,7 @@ class Poller:
         gate: DogGate | None = None,
         local: LocalDetector | None = None,
         pipeline: LocalPipeline | None = None,
+        actions: Any | None = None,
     ) -> None:
         if mode == "api" and detector is None:
             raise ValueError("api mode needs a detector")
@@ -222,6 +223,9 @@ class Poller:
         self.pipeline = pipeline
         """Combined gate+embedding decision (P4-27). When set and enabled this is
         the default path: only its REVIEW outcome reaches the session queue."""
+        self.actions = actions
+        """ActionRunner (bells, door, bowls, potty) run on clips the local models
+        accepted as the enrolled animal; None when action alerts are off."""
         self.status = PollerStatus(mode=mode)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -335,7 +339,9 @@ class Poller:
                 path = stage_event(self.staging, event, frames, self.n_reference, prior,
                                    gate=gate_verdict.to_dict() if self.gate.enabled else None)
                 self.db.mark_event(event, "staged")
-                outcome = self._local_triage(event, path, gate_verdict, prior)
+                outcome = self._local_triage(event, path, gate_verdict, prior,
+                                             offsets=[float(getattr(f, "offset_seconds", i)) for i, f in enumerate(frames)],
+                                             clip=clip)
                 if outcome is not None:
                     return outcome
                 self.status.events_staged += 1
@@ -367,7 +373,8 @@ class Poller:
         return "analyzed"
 
     def _local_triage(self, event: MotionEvent, path: Path, gate_verdict: Any,
-                      prior: float | None) -> str | None:
+                      prior: float | None, *, offsets: list[float] | None = None,
+                      clip: Path | None = None) -> str | None:
         """Classify a freshly staged event locally (P4-27).
 
         Returns the poller outcome when the local models settled it, or None to
@@ -425,6 +432,9 @@ class Poller:
             t = result.get("transition")
             if t:
                 log.info("  ** %s -> %s (%.2f)", t["from_zone"], t["to_zone"], t["confidence"])
+            if self.actions is not None:
+                # Only clips accepted as the enrolled animal: an action is about *it*.
+                self.actions.run(event.camera_id, event.timestamp, frames, offsets, clip)
             return "analyzed"
         except Exception as e:
             # A broken local model must never cost an event: fall back to review.
@@ -472,6 +482,7 @@ def build_poller(settings: dict[str, Any], ctx: AppContext, ring: Any | None = N
                            staging_dirs(settings).root / "gallery.pt")
     common["local"] = _local
     common["pipeline"] = LocalPipeline(common["gate"], _local, LocalPipelineSettings.from_settings(settings))
+    common["actions"] = build_action_runner(settings, ctx)
     if mode == "session":
         n_ref = len(load_reference_images(reference_dir(settings)))
         if n_ref == 0:
@@ -480,6 +491,36 @@ def build_poller(settings: dict[str, Any], ctx: AppContext, ring: Any | None = N
         return Poller(detector=None, staging=staging_dirs(settings), n_reference=n_ref,
                       temporal_prior=ctx.tracker.temporal_likelihood, **common)
     return Poller(detector=build_detector(settings, ctx), **common)
+
+
+def build_action_runner(settings: dict[str, Any], ctx: AppContext) -> Any | None:
+    """ActionRunner when `actions.enabled` and cameras.yaml marks any regions."""
+    from .action_evidence import ActionRunner
+    from .actions import ActionDetector, ActionSettings, parse_regions
+
+    action_settings = ActionSettings.from_settings(settings)
+    if not action_settings.enabled or ctx.notifier is None:
+        return None
+    try:
+        import yaml
+
+        regions = parse_regions(yaml.safe_load(paths.cameras_path().read_text()) or {})
+    except (OSError, ValueError) as e:
+        log.warning("action alerts off: %s", e)
+        return None
+    if not regions:
+        log.info("action alerts enabled but no camera has regions under `actions:` in cameras.yaml")
+        return None
+    read_sound = None
+    if (settings.get("actions") or {}).get("sound", True):
+        from .sound_evidence import SoundLabels
+
+        if SoundLabels.available():
+            read_sound = SoundLabels().read
+        else:
+            log.info("action alerts: no swiftc / not macOS, so bells can't be confirmed by sound")
+    return ActionRunner(ActionDetector(regions, action_settings), ctx.topology.zone_for_camera,
+                        ctx.notifier.handle_action, read_sound=read_sound)
 
 
 # --------------------------------------------------------------------------- #

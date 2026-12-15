@@ -47,3 +47,21 @@ zones:
   front-door:
     cameras: [doorbell]
     description: Front door — straddles inside and outside
+
+# actions.<camera>  optional regions for action alerts (bells, door, bowls, potty).
+#   kind   bells | door | water | food | potty
+#   box    [x0, y0, x1, y1] as fractions of the frame, origin top-left.
+#   label  optional name for the spot in texts ("By the back door"); a label on
+#          a door or bells region names both.
+# A region only produces an alert when its evidence is there: bells need the
+# bell sound and the animal at the bells, bowls need the nose in the bowl,
+# potty needs a squat or a leg lift from body pose. See backend/src/actions.py.
+actions:
+  doorbell:
+    - {kind: door,  box: [0.30, 0.20, 0.70, 1.00], label: front door}
+    - {kind: bells, box: [0.44, 0.41, 0.47, 0.64]}
+  kitchen-cam:
+    - {kind: water, box: [0.48, 0.73, 0.55, 0.90]}
+    - {kind: food,  box: [0.55, 0.73, 0.62, 0.90]}
+  yard-cam:
+    - {kind: potty, box: [0.10, 0.50, 0.60, 1.00]}

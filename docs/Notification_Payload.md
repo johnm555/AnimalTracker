@@ -9,7 +9,7 @@ and mirrored, minus `aps`, by Pushover. **Change both sides together.**
 ```json
 {
   "aps": {
-    "alert": { "title": "Max is in the driveway", "body": "Moved from the side yard to the driveway. Street-adjacent." },
+    "alert": { "title": "Max is in the driveway", "body": "From the side yard · 2:04 PM · seen on driveway cam" },
     "sound": "default",
     "interruption-level": "time-sensitive",
     "relevance-score": 1.0,
@@ -23,7 +23,8 @@ and mirrored, minus `aps`, by Pushover. **Change both sides together.**
     "arrived_at": "2026-09-20T14:04:31+00:00",
     "departed_at": "2026-09-20T14:04:20+00:00",
     "confidence": 0.93,
-    "transition_id": 42
+    "transition_id": 42,
+    "camera_id": "driveway-cam"
   }
 }
 ```
@@ -53,9 +54,14 @@ tracker alert into one stack. APNs headers: `apns-push-type` alert/background,
 | `departed_at` | ISO-8601 UTC \| null | last sighting in `from_zone` |
 | `confidence` | 0–1, 3 dp | transition confidence (already includes topology penalties) |
 | `transition_id` | int \| null | row id in `transitions`; null only in dry runs |
+| `camera_id` | string \| null | camera behind the sighting that confirmed the move; null when not stored |
 
 Zone display names: the watch app maps ids → labels itself
-(`ZoneLabel.swift`); the backend's `zone_labels` setting is only for alert text.
+(`ZoneLabel.swift`). Alert text uses each zone's `description` from
+`cameras.yaml`, overridden by the `notifications.zone_labels` setting.
+
+Alert copy is plain: place, local clock time, and the camera when known. It never
+carries a confidence percentage or a guess about danger.
 
 ## Watch app expectations
 
@@ -96,3 +102,40 @@ the configured server/token. Settings offers mute and unmute controls and shows
 the last server-confirmed action or error (not an offline claim of current mute
 state). Missing connectivity or rejected requests do not report success. Real
 Watch action execution still requires physical-device/APNs verification.
+
+
+## Actions (bells, door, bowl, potty)
+
+Built by `build_action_payload()` from an `ActionEvent` that a detector produces
+from one clip's evidence. These carry an `action` block and **no** `winston`
+block, so a client that only knows zone changes shows them as plain alerts.
+
+```json
+{
+  "aps": { "alert": { "title": "🔔 Max rang the bells", "body": "By the front door · 4:34 PM · seen on doorbell" },
+           "interruption-level": "time-sensitive", "category": "WINSTON_MOVED", "thread-id": "winston-location", "...": "..." },
+  "action": {
+    "type": "high_priority",
+    "kind": "rang_bells",
+    "zone": "front-door",
+    "at": "2026-12-01T00:34:00+00:00",
+    "camera_id": "doorbell",
+    "place": "front door",
+    "duration_seconds": null,
+    "evidence": ["image", "sound"]
+  }
+}
+```
+
+| kind | text | urgent | needs |
+|---|---|---|---|
+| `rang_bells` | 🔔 rang the bells | yes | image **and** sound |
+| `standing_at_door` | 🚪 is standing at the door | yes | image |
+| `lying_at_door` | 🛋️ is lying by the door. Wants you to come up | no | image |
+| `drinking` / `eating` | 💧 drank water / 🍽️ ate | no | image |
+| `peed` / `pooped` | 💦 peed / 💩 pooped | no | image |
+
+An action missing required evidence is recorded as `silent` ("unconfirmed"),
+never sent as fact. Urgent actions ignore quiet hours; a manual mute silences
+everything. The same action in the same zone within `cooldown_seconds` is silent.
+iMessage sends actions immediately; they never join a settled-journey summary.

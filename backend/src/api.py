@@ -36,7 +36,8 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from pydantic import AwareDatetime, BaseModel, Field, model_validator
 
 from .db import Database
-from .notification import NotificationPolicy, NotificationService, PolicyConfig, sender_from_settings
+from .notification import (NotificationPolicy, NotificationService, PolicyConfig, labels_from_topology,
+                           sender_from_settings)
 from .observation import Observation, parse_timestamp, utcnow
 from .paths import data_dir, settings_path, cameras_path, db_path as resolve_db_path, env, resolve
 from .state_machine import LocationTracker, Topology, TrackerConfig
@@ -110,9 +111,12 @@ class AppContext:
             animal_name = str((settings.get("animal") or {}).get("name") or "your animal")
             policy_config = PolicyConfig.from_settings(settings.get("notifications"))
             policy_config.animal_name = animal_name
+            # Zone descriptions from cameras.yaml, overridden by notifications.zone_labels.
+            policy_config.zone_labels = {**labels_from_topology(topology), **policy_config.zone_labels}
             policy = NotificationPolicy(policy_config)
             notifier = NotificationService(policy, sender_from_settings(
-                settings.get("notifications"), db, animal_name=animal_name), db)
+                settings.get("notifications"), db, animal_name=animal_name,
+                zone_labels=policy_config.zone_labels), db)
         return cls(settings, topology, db, tracker, notifier)
 
     # -- core ingest -------------------------------------------------------
