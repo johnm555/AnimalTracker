@@ -33,7 +33,7 @@ from .state_machine import normalize_camera_id
 
 log = logging.getLogger(__name__)
 
-USER_AGENT = "WinstonTracker/0.1"
+USER_AGENT = "AnimalTracker/0.1"
 
 
 @dataclass

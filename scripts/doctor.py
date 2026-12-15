@@ -206,10 +206,15 @@ def check_notifications(r: Report, settings: dict | None) -> None:
 
 def check_service(r: Report, settings: dict | None) -> None:
     if platform.system() == "Darwin":
-        out = subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/com.winstontracker.api"],
-                             capture_output=True, text=True)
-        if out.returncode == 0:
+        def loaded(label: str) -> bool:
+            return subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/{label}"],
+                                  capture_output=True, text=True).returncode == 0
+
+        if loaded("com.animaltracker.api"):
             r.add(PASS, "launch agent", "loaded (starts at login, restarts on crash)")
+        elif loaded("com.winstontracker.api"):
+            r.add(WARN, "launch agent", "running under the old com.winstontracker.api label",
+                  "scripts/install-launchd.sh install   (retires the old agent)")
         else:
             r.add(WARN, "launch agent", "not installed — the tracker stops when you close the terminal",
                   "scripts/install-launchd.sh install")
@@ -227,7 +232,7 @@ def check_service(r: Report, settings: dict | None) -> None:
         r.add(WARN, "storage", f"{h['storage'].get('total_gb')} GB > {h['storage'].get('max_storage_gb')} GB cap",
               "scripts/run.sh cleanup --apply   (or scripts/install-launchd.sh cleanup for a nightly job)")
     if pipe.get("last_error"):
-        r.add(WARN, "pipeline", pipe["last_error"], "see ~/Library/Logs/WinstonTracker/api.err.log")
+        r.add(WARN, "pipeline", pipe["last_error"], "see ~/Library/Logs/AnimalTracker/api.err.log")
     r.add(PASS if status == "ok" else WARN, "api", detail)
 
 
