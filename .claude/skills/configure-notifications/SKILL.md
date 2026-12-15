@@ -6,7 +6,7 @@ description: Set up or change Animal Tracker notifications — iMessage, Pushove
 # Configure notifications
 
 Everything lives under `notifications:` in the data-dir `settings.yaml`. Restart the API
-after editing: `launchctl kickstart -k gui/$(id -u)/com.winstontracker.api`.
+after editing: `launchctl kickstart -k gui/$(id -u)/com.animaltracker.api`.
 
 ## Backends
 
@@ -30,7 +30,7 @@ after editing: `launchctl kickstart -k gui/$(id -u)/com.winstontracker.api`.
 1. `scripts/run.sh doctor` — backend requirements, recipient, Full Disk Access.
 2. Check the decision was made at all: `sqlite3 "<data dir>/tracker.db" "SELECT sent_at,type,backend,success,error FROM notifications ORDER BY id DESC LIMIT 10"`.
    `silent` (cooldown / quiet hours / mute) and `suppressed` are by design.
-3. `grep -i notif ~/Library/Logs/WinstonTracker/api.err.log | tail`.
+3. `grep -i notif ~/Library/Logs/AnimalTracker/api.err.log | tail`.
 
 Notification text must only restate what the tracker reported. Never write copy that
 infers a location the tracker didn't produce.

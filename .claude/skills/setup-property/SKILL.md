@@ -44,7 +44,7 @@ topology before writing and backs up what it replaces.
 6. **Verify:** `scripts/run.sh doctor`. Fix every FAIL before finishing. Then tell the user
    to add 6+ reference photos (the path doctor prints) and to install the service:
    `scripts/install-launchd.sh install`. If the API is already running, restart it so it
-   reads the new topology: `launchctl kickstart -k gui/$(id -u)/com.winstontracker.api`.
+   reads the new topology: `launchctl kickstart -k gui/$(id -u)/com.animaltracker.api`.
 
 ## Rules
 

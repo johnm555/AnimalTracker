@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install (or remove) WinstonTracker as a per-user launchd agent on the Mac Mini.
+# Install (or remove) Animal Tracker as a per-user launchd agent on the Mac Mini.
 #
 #   scripts/install-launchd.sh            install + start; restarts on crash and at login
 #   scripts/install-launchd.sh uninstall  stop + remove
@@ -10,7 +10,7 @@
 #   scripts/install-launchd.sh uninstall-review
 #
 # Runs `scripts/run.sh api` (API server + in-process Ring poller). Logs go to
-# ~/Library/Logs/WinstonTracker/. The cleanup job is a second, independent
+# ~/Library/Logs/AnimalTracker/. The cleanup job is a second, independent
 # agent so the disk stays protected even if the API agent is stopped. The agent needs the user to be logged in
 # (LaunchAgent, not LaunchDaemon) because the Ring token cache and .env live
 # in the user's home directory; enable auto-login on the Mac Mini for
@@ -18,14 +18,25 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-LABEL="com.winstontracker.api"
+LABEL="com.animaltracker.api"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
-CLEAN_LABEL="com.winstontracker.cleanup"
+CLEAN_LABEL="com.animaltracker.cleanup"
 CLEAN_PLIST="$HOME/Library/LaunchAgents/$CLEAN_LABEL.plist"
-REVIEW_LABEL="com.winstontracker.review"
+REVIEW_LABEL="com.animaltracker.review"
 REVIEW_PLIST="$HOME/Library/LaunchAgents/$REVIEW_LABEL.plist"
-LOG_DIR="$HOME/Library/Logs/WinstonTracker"
+LOG_DIR="$HOME/Library/Logs/AnimalTracker"
 UID_NUM="$(id -u)"
+
+# Agents installed before the rename used com.winstontracker.* labels. Stop and
+# remove the old one before loading its replacement, so two pollers never run.
+retire_legacy() {
+  local old="com.winstontracker.$1"
+  if [ -f "$HOME/Library/LaunchAgents/$old.plist" ] || launchctl print "gui/$UID_NUM/$old" >/dev/null 2>&1; then
+    launchctl bootout "gui/$UID_NUM/$old" 2>/dev/null || true
+    rm -f "$HOME/Library/LaunchAgents/$old.plist"
+    echo "Retired legacy agent $old (old logs stay in ~/Library/Logs/WinstonTracker)."
+  fi
+}
 
 case "${1:-install}" in
   install)
@@ -61,6 +72,7 @@ case "${1:-install}" in
 </dict>
 </plist>
 EOF
+    retire_legacy api
     launchctl bootout "gui/$UID_NUM/$LABEL" 2>/dev/null || true
     launchctl bootstrap "gui/$UID_NUM" "$PLIST"
     launchctl kickstart -k "gui/$UID_NUM/$LABEL"
@@ -111,6 +123,7 @@ EOF
 </dict>
 </plist>
 EOF
+    retire_legacy cleanup
     launchctl bootout "gui/$UID_NUM/$CLEAN_LABEL" 2>/dev/null || true
     launchctl bootstrap "gui/$UID_NUM" "$CLEAN_PLIST"
     echo "Installed $CLEAN_LABEL: runs 'run.sh cleanup --apply' daily at 03:00 (launchd runs it at next wake if the Mini was asleep). Log: $LOG_DIR/cleanup.log"
@@ -149,6 +162,7 @@ EOF
 </dict>
 </plist>
 EOF
+    retire_legacy review
     launchctl bootout "gui/$UID_NUM/$REVIEW_LABEL" 2>/dev/null || true
     launchctl bootstrap "gui/$UID_NUM" "$REVIEW_PLIST"
     echo "Installed $REVIEW_LABEL: '$AGENT' review session every 30 min (skips when the queue is empty). Log: $LOG_DIR/review.log"
