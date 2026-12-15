@@ -67,6 +67,13 @@ class PipelineSettings:
     max_attempts: int = 3
     max_backoff_seconds: float = 600.0
     cleanup_interval_seconds: float = 3600.0
+    stale_after_minutes: float = 360.0
+    """/healthz reports the service degraded when no Ring event has been stored
+    for this long. Cameras are often quiet for hours: on one install, 41 of 6801
+    real gaps between events exceeded an hour and the longest normal lull was
+    9 hours, so a 60-minute threshold would false-alarm about daily. Six hours
+    still catches a dead poller well inside a day. Tighten it if your cameras
+    are busier."""
 
     @classmethod
     def from_dict(cls, d: dict[str, Any] | None) -> "PipelineSettings":
@@ -76,6 +83,7 @@ class PipelineSettings:
             startup_lookback_minutes=float(d.get("startup_lookback_minutes", 30)),
             max_attempts=int(d.get("max_attempts", 3)),
             max_backoff_seconds=float(d.get("max_backoff_seconds", 600)),
+            stale_after_minutes=float(d.get("stale_after_minutes", 360)),
             cleanup_interval_seconds=float(d.get("cleanup_interval_seconds", 3600)),
         )
 

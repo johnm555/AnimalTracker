@@ -283,6 +283,30 @@ def create_app(ctx: AppContext | None = None) -> FastAPI:
             out["pipeline"] = {"state": "disabled", "last_error": ctx.poller_error}
             if ctx.poller_error:
                 out["status"] = "degraded"
+        # Freshness: has the poller actually stored anything lately? A live
+        # process with a dead poll loop answers /healthz perfectly well, so the
+        # check reads the database -- and names which one it read, because the
+        # usual way to get this wrong is to inspect a different file than the
+        # one the service writes to.
+        from .pipeline import PipelineSettings
+
+        pcfg = PipelineSettings.from_dict(ctx.settings.get("pipeline"))
+        fresh = ctx.db.last_event_at()
+        fresh["stale_after_minutes"] = pcfg.stale_after_minutes
+        last = fresh.get("last_event_at")
+        if last:
+            age = (utcnow() - parse_timestamp(last)).total_seconds() / 60.0
+            fresh["minutes_since_last_event"] = round(age, 1)
+            fresh["stale"] = bool(pcfg.enabled and age > pcfg.stale_after_minutes)
+        else:
+            fresh["minutes_since_last_event"] = None
+            # Never polled at all is only a problem once the poller is supposed
+            # to be running; a fresh install has simply not started yet.
+            fresh["stale"] = bool(pcfg.enabled and ctx.poller is not None)
+        out["freshness"] = fresh
+        if fresh["stale"]:
+            out["status"] = "degraded"
+
         out["notifications"] = {
             "backend": ctx.notifier.sender.name if ctx.notifier else None,
             "device_tokens": len(ctx.db.list_device_tokens()),
