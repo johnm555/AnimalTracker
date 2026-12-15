@@ -503,8 +503,16 @@ def build_action_runner(settings: dict[str, Any], ctx: AppContext) -> Any | None
     if not regions:
         log.info("action alerts enabled but no camera has regions under `actions:` in cameras.yaml")
         return None
+    read_sound = None
+    if (settings.get("actions") or {}).get("sound", True):
+        from .sound_evidence import SoundLabels
+
+        if SoundLabels.available():
+            read_sound = SoundLabels().read
+        else:
+            log.info("action alerts: no swiftc / not macOS, so bells can't be confirmed by sound")
     return ActionRunner(ActionDetector(regions, action_settings), ctx.topology.zone_for_camera,
-                        ctx.notifier.handle_action)
+                        ctx.notifier.handle_action, read_sound=read_sound)
 
 
 # --------------------------------------------------------------------------- #

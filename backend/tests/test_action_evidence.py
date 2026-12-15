@@ -64,12 +64,12 @@ def frames(tmp_path, n):
     return out
 
 
-def runner(read_frame, sent, enabled=True, read_sound=None):
+def runner(read_frame, sent, enabled=True, read_sound=None, grab=None):
     regions = parse_regions({"actions": {"doorbell": [{"kind": "door", "box": [0.3, 0.2, 0.7, 1.0]},
                                                       {"kind": "bells", "box": [0.44, 0.41, 0.47, 0.64]}]}})
     zones = {"doorbell": "front-door"}
     return ActionRunner(ActionDetector(regions, ActionSettings(enabled=enabled)), zones.get, sent.append,
-                        read_frame=read_frame, read_sound=read_sound)
+                        read_frame=read_frame, read_sound=read_sound, grab=grab)
 
 
 STAND_BOX = (0.42, 0.30, 0.58, 0.95)
@@ -144,3 +144,40 @@ def test_build_action_runner_is_off_by_default(tmp_path, monkeypatch):
         topology = Topo()
     r = build_action_runner({"actions": {"enabled": True}}, Live())
     assert r is not None and r.wants("doorbell") and not r.wants("garden-cam")
+
+
+def test_bell_moments_bracket_each_confident_bell():
+    from src.action_evidence import bell_moments
+    hits = [SoundHit("chime", 0.9, 6.0), SoundHit("chime", 0.3, 20.0), SoundHit("dog_bark", 0.9, 9.0),
+            SoundHit("bell", 0.7, 0.5)]
+    assert bell_moments(hits, 0.5) == [0.0, 0.5, 1.5, 5.0, 6.0, 7.0]
+
+
+def test_frames_at_the_bell_moment_confirm_a_ring_the_even_frames_missed(tmp_path):
+    """Bell at 6.0 s; the evenly spaced frames (0 / 5 / 9.9 s) show him waiting but never at the bells."""
+    sent = []
+    clip = tmp_path / "clip.mp4"
+    clip.write_bytes(b"")
+    at_bells = (0.40, 0.35, 0.50, 0.70)
+    away = (0.0, 0.0, 0.1, 0.2)
+    grabbed = []
+
+    def grab(c, times, out_dir):
+        grabbed.extend(times)
+        paths = []
+        for i, t in enumerate(times):
+            p = out_dir / f"b{i}.jpg"
+            Image.new("RGB", (160, 90)).save(p)
+            paths.append((t, p))
+        return paths
+
+    def read(p):
+        # Waiting at the door at 5.0 s (before the bell), at the bells only in the grabbed frames.
+        if p.name.startswith("b"):
+            return VisionFrame(at_bells, {}, False)
+        return VisionFrame(STAND_BOX if p.name == "frame-01.jpg" else away, {}, False)
+
+    r = runner(read, sent, read_sound=lambda c: [SoundHit("chime", 0.93, 6.0)], grab=grab)
+    events = r.run("doorbell", T0, frames(tmp_path, 3), offsets=[0.0, 5.0, 9.9], clip=clip)
+    assert grabbed == [5.0, 6.0, 7.0]
+    assert [(e.kind, e.evidence) for e in events] == [("rang_bells", ("image", "sound"))]

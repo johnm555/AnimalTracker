@@ -190,18 +190,52 @@ def image_aspect(path: Path | str) -> float:
 
 FrameReader = Callable[[Path], VisionFrame]
 SoundReader = Callable[[Path], list[SoundHit]]
+FrameGrabber = Callable[[Path, Sequence[float], Path], list[tuple[float, Path]]]
+
+
+def grab_frames(clip: Path, times: Sequence[float], out_dir: Path) -> list[tuple[float, Path]]:
+    """One JPEG per requested time (seconds into the clip), via ffmpeg. Missing times are skipped."""
+    import shutil
+    import subprocess
+
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        raise RuntimeError("ffmpeg not found")
+    out: list[tuple[float, Path]] = []
+    for i, t in enumerate(times):
+        dst = out_dir / f"bell-{i:02d}.jpg"
+        r = subprocess.run([ffmpeg, "-loglevel", "error", "-y", "-ss", f"{max(t, 0.0):.2f}", "-i", str(clip),
+                            "-frames:v", "1", "-q:v", "3", str(dst)], capture_output=True, timeout=30)
+        if r.returncode == 0 and dst.exists():
+            out.append((max(t, 0.0), dst))
+    return out
+
+
+def bell_moments(sounds: Sequence[SoundHit], min_confidence: float, spread: float = 1.0) -> list[float]:
+    """Times to look at when a bell was heard: the hit and `spread` seconds either side."""
+    from .actions import BELL_SOUNDS
+
+    times: set[float] = set()
+    for h in sounds:
+        if h.label in BELL_SOUNDS and h.confidence >= min_confidence:
+            times.update(max(0.0, round(h.t + d, 2)) for d in (-spread, 0.0, spread))
+    return sorted(times)
 
 
 class ActionRunner:
     def __init__(self, detector: ActionDetector, zone_for_camera: Callable[[str], str | None],
                  on_action: Callable[[ActionEvent], Any], read_frame: FrameReader | None = None,
-                 read_sound: SoundReader | None = None) -> None:
+                 read_sound: SoundReader | None = None,
+                 grab: FrameGrabber | None = grab_frames) -> None:
         self.detector = detector
         self.zone_for_camera = zone_for_camera
         self.on_action = on_action
         self._vision = VisionEvidence() if read_frame is None else None
         self.read_frame = read_frame or (lambda p: self._vision.frame(p))  # type: ignore[union-attr]
         self.read_sound = read_sound
+        self.grab = grab
+        """Extra frames at the moment a bell is heard: evenly spaced frames (every
+        ~5 s) missed a real ring by 4 s in replay."""
         self.runs = 0
         self.actions = 0
         self.errors = 0
@@ -228,6 +262,8 @@ class ActionRunner:
                     sounds = self.read_sound(Path(clip))
                 except Exception as e:  # sound is optional evidence
                     log.warning("sound evidence failed for %s: %s", clip, e)
+            frames += self._bell_frames(camera_id, clip, sounds)
+            frames.sort(key=lambda f: f.t)
             evidence = ClipEvidence(camera_id=camera_id, zone=zone, started_at=started_at,
                                     frames=frames, sounds=sounds,
                                     frame_aspect=image_aspect(frame_paths[0]))
@@ -244,6 +280,25 @@ class ActionRunner:
             except Exception as e:
                 log.error("action notification failed: %s", e)
         return events
+
+    def _bell_frames(self, camera_id: str, clip: Path | None,
+                     sounds: list[SoundHit]) -> list[FrameEvidence]:
+        if self.grab is None or clip is None or not sounds:
+            return []
+        regions = self.detector.regions.get(normalize_camera_id(camera_id), [])
+        if not any(r.kind == "bells" for r in regions):
+            return []
+        times = bell_moments(sounds, self.detector.settings.bell_confidence)
+        if not times:
+            return []
+        import tempfile
+
+        try:
+            with tempfile.TemporaryDirectory(prefix="bells-") as tmp:
+                return [frame_evidence(t, self.read_frame(p)) for t, p in self.grab(Path(clip), times, Path(tmp))]
+        except Exception as e:  # extra evidence only
+            log.warning("bell-moment frames failed for %s: %s", clip, e)
+            return []
 
     def stats(self) -> dict[str, Any]:
         return {"runs": self.runs, "actions": self.actions, "errors": self.errors}

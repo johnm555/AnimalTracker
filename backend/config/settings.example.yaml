@@ -102,6 +102,7 @@ notifications:
 
 actions:                  # action alerts; regions live in cameras.yaml under `actions:`
   enabled: false
+  sound: true             # Apple SoundAnalysis on the clip's audio (macOS + swiftc)
   min_frames: 2           # frames that must agree for door / bowl / potty
   posture_agreement: 0.6  # share of frames that must show the same posture
   lying_max_ratio: 0.35   # box fallback when pose gives no posture: height/width in px <= this = lying
