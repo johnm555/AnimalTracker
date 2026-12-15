@@ -155,7 +155,7 @@ folder, and replay them: `scripts/run.sh replay ./fixtures`.
 | `GET/POST /tracker/mute` | notification mute state |
 | `POST /tracker/devices` | register a watch for APNs |
 | `GET /animals` | sightings of other animals, by species |
-| `GET /healthz` | poller, local models, storage and notification status — never a location |
+| `GET /healthz` | poller, local models, storage and notification status, plus `freshness` (when a Ring event was last stored; `degraded` after `pipeline.stale_after_minutes`, default 6 h) — never a location |
 
 When `ANIMAL_TRACKER_API_TOKEN` is set (the setup wizard generates one), writes require
 `Authorization: Bearer <token>`; without it the API accepts writes from anyone on
