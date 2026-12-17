@@ -36,7 +36,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
+import numpy as np
+
 from .observation import Observation, parse_timestamp, utcnow
+from .region_check import Region
 from .ring_client import MotionEvent
 from .winston_detector import (
     DETECTION_SCHEMA,
@@ -336,8 +339,13 @@ def requeue_event(dirs: StagingDirs, archived: Path) -> PendingEvent:
     return PendingEvent(dest, sidecar)
 
 
-def contact_sheet(image_paths: list[Path], out: Path, label: str, height: int = 480) -> Path | None:
-    """Tile images side by side into one JPEG so a session views an event in one Read."""
+def contact_sheet(image_paths: list[Path], out: Path, label: str, height: int = 480,
+                  zooms: Sequence[Region] = ()) -> Path | None:
+    """Tile images side by side into one JPEG so a session views an event in one Read.
+
+    Each region in `zooms` adds a row with that part of every frame enlarged and
+    brightened; a dog on the far couch is a few pixels wide in the plain row.
+    """
     try:
         import cv2
     except ImportError:  # pragma: no cover - cv2 is a runtime dependency
@@ -349,18 +357,27 @@ def contact_sheet(image_paths: list[Path], out: Path, label: str, height: int = 
     scaled = [cv2.resize(i, (max(1, int(i.shape[1] * height / i.shape[0])), height)) for i in imgs]
     row = cv2.hconcat(scaled) if len(scaled) > 1 else scaled[0]
     cv2.putText(row, label, (10, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
+    for z in zooms:
+        crops = [z.crop(i) for i in imgs]
+        tall = max(1, int(crops[0].shape[0] * scaled[0].shape[1] / crops[0].shape[1]))
+        zoom = cv2.hconcat([cv2.resize(c, (s.shape[1], tall), interpolation=cv2.INTER_CUBIC)
+                            for c, s in zip(crops, scaled)])
+        zoom = cv2.LUT(zoom, np.array([(i / 255) ** 0.65 * 255 for i in range(256)], np.uint8))
+        cv2.putText(zoom, f"ZOOM: {z.name} (same frames)", (10, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
+        row = cv2.vconcat([row, zoom])
     cv2.imwrite(str(out), row, [cv2.IMWRITE_JPEG_QUALITY, 82])
     return out
 
 
-def event_sheet(pending: PendingEvent) -> Path | None:
-    """`sheet.jpg` inside the event directory (cached; regenerated only if missing)."""
+def event_sheet(pending: PendingEvent, zooms: Sequence[Region] = ()) -> Path | None:
+    """`sheet.jpg` inside the event directory (cached unless it needs zoom rows)."""
     out = pending.path / "sheet.jpg"
-    if out.is_file():
+    # A cached sheet may predate the region being enabled, so rebuild those.
+    if out.is_file() and not zooms:
         return out
     d = pending.sidecar
     label = f"{d['camera_id']}  {d['timestamp'][:19]}Z  ring={d.get('ring_classification')}"
-    return contact_sheet(pending.frame_paths, out, label)
+    return contact_sheet(pending.frame_paths, out, label, zooms=zooms)
 
 
 def reference_sheet(dirs: StagingDirs, reference_dir: Path, max_images: int = 8) -> Path | None:

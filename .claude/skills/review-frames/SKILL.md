@@ -21,6 +21,9 @@ it". You never decide location; the state machine does that from your observatio
 1. `scripts/run.sh detect list --sheets` — prints each pending event, the verification
    question and the verdict JSON schema, and writes one contact sheet per event plus a
    reference sheet. **Read the reference sheet first**, then each event's `sheet.jpg`.
+   A camera with an enabled `detector.regions` entry gets a second row, `ZOOM: <region>`:
+   the same frames with that spot enlarged. Check it before answering "no animal"; a dark
+   shape there still has to be identified like any other.
 2. For each event decide:
    - Frames unusable (black, blurred, animal not visible, only a shadow) → **skip** with a
      specific reason. A skip is not a "no".
