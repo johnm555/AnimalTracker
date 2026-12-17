@@ -51,6 +51,7 @@ from .ring_client import FixtureRingClient, MotionEvent, RingClient
 from .dog_detector import DogGate, GateSettings
 from .local_detector import LocalDetector, LocalSettings
 from .local_pipeline import LocalPipeline, LocalPipelineSettings, Outcome
+from .region_check import RegionChecker
 from .staging import StagingDirs, stage_event
 from .storage import StorageSettings, log_report, run_cleanup
 from .winston_detector import FusionWeights, WinstonDetector, load_reference_images
@@ -389,7 +390,7 @@ class Poller:
 
         try:
             frames = sorted(path.glob("frame-*.jpg"))
-            res = self.pipeline.classify(frames)
+            res = self.pipeline.classify(frames, camera_id=event.camera_id)
             self.status.local = self.local.stats()
             self.status.pipeline = self.pipeline.stats()
             pending = find_pending(self.staging, path.name)
@@ -481,7 +482,8 @@ def build_poller(settings: dict[str, Any], ctx: AppContext, ring: Any | None = N
     _local = LocalDetector(LocalSettings.from_settings(settings), reference_dir(settings),
                            staging_dirs(settings).root / "gallery.pt")
     common["local"] = _local
-    common["pipeline"] = LocalPipeline(common["gate"], _local, LocalPipelineSettings.from_settings(settings))
+    common["pipeline"] = LocalPipeline(common["gate"], _local, LocalPipelineSettings.from_settings(settings),
+                                       RegionChecker.from_settings(settings, _local.embed))
     common["actions"] = build_action_runner(settings, ctx)
     if mode == "session":
         n_ref = len(load_reference_images(reference_dir(settings)))
@@ -583,7 +585,8 @@ def main(argv: list[str] | None = None) -> int:
         mode=mode, staging=staging_dirs(settings) if mode == "session" else None,
         gate=_cli_gate,
         local=_cli_local,
-        pipeline=LocalPipeline(_cli_gate, _cli_local, LocalPipelineSettings.from_settings(settings)),
+        pipeline=LocalPipeline(_cli_gate, _cli_local, LocalPipelineSettings.from_settings(settings),
+                               RegionChecker.from_settings(settings, _cli_local.embed)),
         n_reference=len(load_reference_images(reference_dir(settings))),
         temporal_prior=ctx.tracker.temporal_likelihood if ctx else None,
     )

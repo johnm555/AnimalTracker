@@ -101,6 +101,7 @@ from typing import Any, Sequence
 
 from .dog_detector import DogGate, EventVerdict, GateResult
 from .local_detector import LocalDetector, LocalVerdict
+from .region_check import RegionChecker, RegionResult
 
 log = logging.getLogger(__name__)
 
@@ -154,29 +155,36 @@ class LocalResult:
     local: LocalVerdict | None = None
     reason: str = ""
     boxes: list[Any] = field(default_factory=list)
+    region: RegionResult | None = None
+    """Second look at part of the view (P4-34); None unless one was made."""
 
     @property
     def gate_present(self) -> bool:
         return self.gate is not None and self.gate.result is GateResult.PRESENT
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        d = {
             "outcome": self.outcome.value,
             "score": round(self.score, 4),
             "reason": self.reason,
             "gate": self.gate.to_dict() if self.gate else None,
             "local": self.local.to_dict() if self.local else None,
         }
+        if self.region:
+            d["region"] = self.region.to_dict()
+        return d
 
 
 class LocalPipeline:
     """Gate + embedding, combined into one decision per event."""
 
     def __init__(self, gate: DogGate, local: LocalDetector,
-                 settings: LocalPipelineSettings | None = None) -> None:
+                 settings: LocalPipelineSettings | None = None,
+                 regions: RegionChecker | None = None) -> None:
         self.gate = gate
         self.local = local
         self.settings = settings or LocalPipelineSettings()
+        self.regions = regions
         self.counts: dict[str, int] = {o.value: 0 for o in Outcome}
 
     @property
@@ -185,8 +193,12 @@ class LocalPipeline:
         return self.settings.enabled and self.gate.enabled and self.local.available
 
     def classify(self, frame_paths: Sequence[Path | str],
-                 frame_bytes: Sequence[bytes] | None = None) -> LocalResult:
-        """Decide one event. Any failure yields REVIEW — never a skip, never a sighting."""
+                 frame_bytes: Sequence[bytes] | None = None,
+                 camera_id: str | None = None) -> LocalResult:
+        """Decide one event. Any failure yields REVIEW — never a skip, never a sighting.
+
+        `camera_id` selects the region checks to run before an event is discarded.
+        """
         cfg = self.settings
         if not cfg.enabled:
             return self._count(LocalResult(Outcome.REVIEW, reason="local pipeline disabled"))
@@ -230,6 +242,13 @@ class LocalPipeline:
             res.reason = (f"gate found no animal but embedding {score:.3f} >= {cfg.rescue_threshold}; "
                           f"review (the gate misses 40% of real animals)")
             return self._count(res)
+        # About to discard. A region check may object, and that is all it may do:
+        # a hit asks for a review and can never become a sighting (P4-34).
+        if self.regions is not None:
+            res.region = self.regions.check(camera_id, paths)
+            if res.region is not None and res.region.flagged:
+                res.reason = f"gate and full frame found no animal but {res.region.reason()}; review"
+                return self._count(res)
         res.outcome = Outcome.NO_ANIMAL
         res.reason = f"no animal: gate clean on {len(gate.frames)} frame(s), embedding {score:.3f} < {cfg.rescue_threshold}"
         return self._count(res)
@@ -261,8 +280,11 @@ class LocalPipeline:
         )
 
     def stats(self) -> dict[str, Any]:
-        return {"enabled": self.settings.enabled, "available": self.available,
-                "accept_threshold": self.settings.accept_threshold,
-                "rescue_threshold": self.settings.rescue_threshold,
-                "not_winston_threshold": self.settings.not_winston_threshold,
-                "outcomes": dict(self.counts)}
+        d = {"enabled": self.settings.enabled, "available": self.available,
+             "accept_threshold": self.settings.accept_threshold,
+             "rescue_threshold": self.settings.rescue_threshold,
+             "not_winston_threshold": self.settings.not_winston_threshold,
+             "outcomes": dict(self.counts)}
+        if self.regions is not None:
+            d["regions"] = dict(self.regions.counts)
+        return d
