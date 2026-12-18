@@ -425,7 +425,7 @@ class Poller:
             self.db.mark_event_by_id(event.device_id, event.event_id, "analyzed",
                                      result.get("observation_id"), None)
             _stamp_local(pending, res, result.get("observation_id"))
-            archive_event(self.staging, pending, "analyzed: local winston")
+            archived = archive_event(self.staging, pending, "analyzed: local winston")
             self.status.events_local_accepted += 1
             self.status.events_analyzed += 1
             log.info("  -> WINSTON p=%.2f (%s)", obs.winston_probability, res.reason)
@@ -434,7 +434,9 @@ class Poller:
                 log.info("  ** %s -> %s (%.2f)", t["from_zone"], t["to_zone"], t["confidence"])
             if self.actions is not None:
                 # Only clips accepted as the enrolled animal: an action is about *it*.
-                self.actions.run(event.camera_id, event.timestamp, frames, offsets, clip)
+                # Archiving moved the frames, so read them where they are now.
+                moved = [archived / f.name for f in frames]
+                self.actions.run(event.camera_id, event.timestamp, moved, offsets, clip)
             return "analyzed"
         except Exception as e:
             # A broken local model must never cost an event: fall back to review.

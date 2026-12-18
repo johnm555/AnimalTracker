@@ -464,6 +464,20 @@ def test_local_accept_creates_a_sighting_without_review(ctx, dirs):
     assert poller.status.events_local_accepted == 1
 
 
+def test_actions_get_frames_that_still_exist_after_archiving(ctx, dirs):
+    class Actions:
+        seen = None
+
+        def run(self, camera_id, started_at, frames, offsets=None, clip=None):
+            self.seen = [p.is_file() for p in frames]
+
+    poller = session_poller(ctx, dirs, [event("e1", "backyard", 0)])
+    _pipeline(poller, _gate_present(), [(0.58, True)])
+    poller.actions = Actions()
+    assert poller.run_once() == 1
+    assert poller.actions.seen and all(poller.actions.seen)
+
+
 def test_local_review_band_leaves_the_event_staged(ctx, dirs):
     poller = session_poller(ctx, dirs, [event("e1", "backyard", 0)])
     _pipeline(poller, _gate_present(), [(0.20, True)], accept_threshold=0.50)
