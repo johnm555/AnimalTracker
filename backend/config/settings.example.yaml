@@ -65,6 +65,17 @@ detector:
     rescue_threshold: 0.31
     not_winston_threshold: null
     require_gate_box: true
+  # Second look at part of a camera's view (e.g. a far couch) before an event is
+  # discarded. Can only ask for a review, never create a sighting. Label and fit
+  # with `scripts/run.sh region-model`; see docs/Training_Guide.md.
+  regions:
+    enabled: false
+    cameras: {}
+    #  living-room:
+    #    - name: couch
+    #      view: [0.74, 0.34, 0.93, 0.62]    # x0, y0, x1, y1 as fractions of the frame
+    #      focus: [0.05, 0.21, 0.84, 0.79]   # part of `view` to embed (optional)
+    #      seat: [[0.2, 0.3], [0.8, 0.3], [0.8, 0.6], [0.2, 0.6]]   # where an animal lies (optional)
   model: claude-opus-5
   max_tokens: 4096
   reference_images_dir: ./reference_images

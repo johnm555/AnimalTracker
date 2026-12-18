@@ -365,3 +365,37 @@ generic animal score: it is calibrated for one identity and a second meaning
 would silently corrupt every threshold that reads it. Auto-labelling from the
 Apple Vision gate: it would label the confirmed raccoon a "dog" or nothing at
 all, and a wrong species is worse than an absent one.
+
+## ADR-020 — A region check may ask for a review, never make a sighting (P4-34)
+
+Date: 2026-12-16. Status: built, **disabled by default** (`detector.regions.enabled`).
+
+**Context.** On the reference install one indoor camera sees a couch through a
+doorway, small in the frame. Over four days, 53 archived events had a dog on that
+couch in their middle frame and the local pipeline discarded 31 of them. Apple
+Vision localised nothing on the couch in any of the 53, even on an enlarged
+crop, and the full-frame embedding could not tell occupied from empty (AUC
+0.57). Session reviewers missed him too: the couch is a few pixels wide on a
+contact sheet.
+
+**Decision.** `src/region_check.py` scores a configured crop by adding two
+ranks: a ridge classifier on its DINOv2 embedding, and how much of the seat is
+dark relative to the region's own light. `LocalPipeline` consults it only after
+deciding NO_ANIMAL, so the sole effect is discard -> REVIEW. The same region is
+enlarged as an extra row on review and audit sheets.
+
+**Evidence** (413 events, whole couch visits held out): caught 46/53, flagged
+40/360 without a dog on the couch. Of events the live pipeline had discarded,
+29/31 recovered for about 32 extra empty reviews over three days. Replayed on
+the following day's events, 13 of 18 flags showed the dog on the couch; the
+other five were a pile of dark clothes.
+
+**Limits.** Ten visits, one furniture arrangement, labels from one reviewer, 47
+unclear events left out, and 31 of the 53 positives are one evening. One backlit
+morning scored 1/5. Dark blankets, clothes and IR frames cause false alarms.
+Only the middle frame is scored, so a dog who leaves the couch early in a clip
+is missed. Refit when the furniture, throw or camera angle changes.
+
+**Alternatives rejected.** Lowering `rescue_threshold`: dog and empty score the
+same. Couch photos in the reference gallery: no held-out improvement. Accepting
+hits as sightings: a dark blanket is not the enrolled animal.
