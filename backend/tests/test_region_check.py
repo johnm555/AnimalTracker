@@ -16,16 +16,21 @@ from tests.test_local_detector import FakeDetector
 from tests.test_local_pipeline import DOG
 
 
-def settings(tmp_path, enabled=True):
-    return {"detector": {"regions": {"enabled": enabled, "cameras": {"Living Room": [
+def settings(tmp_path, enabled=True, camera="Living Room"):
+    return {"detector": {"regions": {"enabled": enabled, "cameras": {camera: [
         {"name": "couch", "view": [0.5, 0.5, 1.0, 1.0], "model": str(tmp_path / "m.npz")}]}}}}
 
 
-def frame(path, dog=False):
+def scene(dog=False):
+    """A bright room; with `dog`, a dark shape lying on the couch at the lower right."""
     img = np.full((100, 200, 3), 220, np.uint8)
     if dog:
         img[60:95, 110:190] = 5
-    cv2.imwrite(str(path), img)
+    return img
+
+
+def frame(path, dog=False):
+    cv2.imwrite(str(path), scene(dog))
     return path
 
 
@@ -35,12 +40,17 @@ def embed(image):
     return np.array([b, 1 - b])
 
 
-@pytest.fixture
-def checker(tmp_path):
-    c = RegionChecker.from_settings(settings(tmp_path), embed)
+def couch_checker(tmp_path, camera="Living Room"):
+    """A couch region on `camera` whose model flags a dark seat and passes an empty one."""
+    c = RegionChecker.from_settings(settings(tmp_path, camera=camera), embed)
     RegionModel(np.array([0.5, 0.5]), np.array([-1.0, 1.0]), np.linspace(-0.5, -0.3, 20),
                 np.zeros(20), 1.5).save(tmp_path / "m.npz")
     return c
+
+
+@pytest.fixture
+def checker(tmp_path):
+    return couch_checker(tmp_path)
 
 
 def pipeline(checker, gate_script=([],), score=(0.10, False)):
@@ -110,7 +120,7 @@ def test_bad_boxes_are_refused(view):
             "a": [{"name": "x", "view": view}]}}}})
 
 
-def test_fit_holds_out_whole_visits_and_round_trips(tmp_path):
+def test_fit_catches_a_clear_signal_and_round_trips(tmp_path):
     rng = np.random.default_rng(0)
     y = np.array(([True] * 5 + [False] * 20) * 3)
     g = np.repeat([0, 1, 2], 25)
@@ -121,6 +131,20 @@ def test_fit_holds_out_whole_visits_and_round_trips(tmp_path):
     model.save(tmp_path / "sub" / "m.npz")
     again = RegionModel.load(tmp_path / "sub" / "m.npz")
     assert again.score(x[0], dark[0]) == model.score(x[0], dark[0]) > again.threshold
+
+
+def test_held_out_hits_never_come_from_a_probe_that_saw_that_visit():
+    """ADR-020: frames from one nap are near-duplicates, so each visit is graded by a
+    probe fitted without it. Here only a visit's own feature marks its occupied
+    frames: a probe that had seen the visit catches all 15, one that had not
+    catches about as many as its 10% false-alarm rate."""
+    rng = np.random.default_rng(0)
+    y = np.array(([True] * 5 + [False] * 20) * 3)
+    g = np.repeat([0, 1, 2], 25)
+    x = rng.normal(0, 0.1, (75, 3))
+    x[y, g[y]] += 1.0
+    _, hit = fit_model(x, np.zeros(75), y, g)
+    assert hit[y].sum() <= 3
 
 
 def test_fit_needs_more_than_one_visit():
