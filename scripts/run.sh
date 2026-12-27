@@ -6,6 +6,7 @@
 #   scripts/run.sh animals <cmd>       Visiting animals: report | candidates | label | record
 #   scripts/run.sh cleanup [--apply]   Retention cleanup of frames/clips/thumbnails (dry run by default)
 #   scripts/run.sh calibrate-local     Calibrate the DINOv2 thresholds against archived verdicts
+#   scripts/run.sh region-model <cmd>  Couch-style region checks: sheets | import | fit | score
 #   scripts/run.sh pipeline [args]     Standalone poller (debugging; --once, --post URL, --since ISO)
 #   scripts/run.sh replay <dir>        Replay fixture clips offline (no Ring account needed)
 #   scripts/run.sh ring-settings ...   Audit / tune Ring camera motion settings (see docs/Camera_Settings_Audit.md)
@@ -80,6 +81,8 @@ for cam in c.get_cameras(): print('  ', cam['device_id'], cam['camera_id'])" ;;
     shift; exec python "$ROOT/scripts/doctor.py" "$@" ;;
   train)
     shift; exec python "$ROOT/scripts/train.py" "$@" ;;
+  region-model)
+    shift; exec python "$ROOT/scripts/region_model.py" "$@" ;;
   calibrate-local)
     shift; exec python "$ROOT/scripts/calibrate_local.py" "$@" ;;
   findmy-login)

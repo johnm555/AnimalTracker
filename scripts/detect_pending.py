@@ -10,7 +10,8 @@ motion event under backend/staging/pending/. A scheduled Claude session runs:
         the frames (Read tool) alongside backend/reference_images/.
         --sheets also writes one contact sheet per event (sheet.jpg, the 4
         frames side by side) and staging/reference-sheet.jpg, so each event
-        costs one image read instead of four.
+        costs one image read instead of four. Cameras with an enabled
+        detector.regions entry get an extra row enlarging that region.
 
     scripts/run.sh detect record <key-or-event-id> --verdict '<json>'
     scripts/run.sh detect record <key> --verdict-file verdict.json
@@ -69,6 +70,7 @@ from src.pipeline import reference_dir, staging_dirs  # noqa: E402
 from src.dog_detector import DogGate, GateSettings  # noqa: E402
 from src.local_detector import LocalDetector, LocalSettings  # noqa: E402
 from src.local_pipeline import LocalPipeline, LocalPipelineSettings, Outcome  # noqa: E402
+from src.region_check import RegionChecker, zooms_for  # noqa: E402
 from src.staging import (  # noqa: E402
     DETECTION_SCHEMA,
     archive_event,
@@ -164,7 +166,7 @@ def cmd_list(args: argparse.Namespace, settings: dict[str, Any], dirs: StagingDi
     ref_paths = sorted(str(p) for p in reference_dir(settings).iterdir()
                        if p.is_file() and p.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}) if refs else []
     ref_sheet = reference_sheet(dirs, reference_dir(settings)) if args.sheets and refs else None
-    sheets = {e.key: event_sheet(e) for e in pending} if args.sheets else {}
+    sheets = {e.key: event_sheet(e, zooms_for(settings, e.sidecar["camera_id"])) for e in pending} if args.sheets else {}
     if args.json:
         rows = []
         for e in pending:
@@ -318,7 +320,8 @@ def cmd_local(args: argparse.Namespace, settings: dict[str, Any], dirs: StagingD
     gate = DogGate(GateSettings.from_settings(settings))
     local = LocalDetector(LocalSettings.from_settings(settings), reference_dir(settings),
                           dirs.root / "gallery.pt")
-    pipe = LocalPipeline(gate, local, LocalPipelineSettings.from_settings(settings))
+    pipe = LocalPipeline(gate, local, LocalPipelineSettings.from_settings(settings),
+                         RegionChecker.from_settings(settings, local.embed))
     if not local.load():
         sys.exit(f"local detector unavailable: {local._load_error}")
     pending = list_pending(dirs, limit=args.limit)          # oldest first
@@ -332,7 +335,7 @@ def cmd_local(args: argparse.Namespace, settings: dict[str, Any], dirs: StagingD
     t0 = time.perf_counter()
     for n, e in enumerate(pending, 1):
         frames = e.frame_paths
-        res = pipe.classify(frames)
+        res = pipe.classify(frames, camera_id=e.sidecar["camera_id"])
         counts[res.outcome.value] = counts.get(res.outcome.value, 0) + 1
         line = f"{e.timestamp.astimezone().strftime('%m-%d %H:%M:%S')} {e.sidecar['camera_id']:16} {res.outcome.value:11} {res.score:.3f}"
         if not args.apply:
@@ -436,7 +439,8 @@ def cmd_audit(args, settings: dict[str, Any], dirs: StagingDirs) -> int:
         for d in sample:
             sheet = contact_sheet([Path(f) for f in d["frames"]],
                                   Path(d["path"]) / "sheet.jpg",
-                                  f"{d['camera_id']}  {d['timestamp']}")
+                                  f"{d['camera_id']}  {d['timestamp']}",
+                                  zooms=zooms_for(settings, d["camera_id"]))
             if sheet:
                 d["sheet"] = str(sheet)
         ref = reference_sheet(dirs, reference_dir(settings))

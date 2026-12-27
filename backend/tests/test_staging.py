@@ -435,12 +435,12 @@ def _local(scores, **kw):
     return FakeDetector(scores, LocalSettings(enabled=True, **kw))
 
 
-def _pipeline(poller, gate, scores, **kw):
+def _pipeline(poller, gate, scores, regions=None, **kw):
     """Attach a real LocalPipeline driven by fake models (P4-27)."""
     from src.local_pipeline import LocalPipeline, LocalPipelineSettings
     poller.gate = gate
     poller.local = _local(scores)
-    poller.pipeline = LocalPipeline(gate, poller.local, LocalPipelineSettings(**kw))
+    poller.pipeline = LocalPipeline(gate, poller.local, LocalPipelineSettings(**kw), regions)
     return poller.pipeline
 
 
@@ -534,6 +534,29 @@ def test_local_decision_is_recorded_in_the_sidecar_for_reviewed_events(ctx, dirs
     side = list_pending(dirs)[0].sidecar
     assert side["local"]["outcome"] == "review" and side["local"]["score"] == 0.30
     assert "gate misses 40%" in side["local"]["reason"]
+
+
+def test_poller_runs_the_region_check_for_the_events_own_camera(ctx, dirs, tmp_path):
+    """P4-34: a dark shape on the backyard couch is kept for review, while the same
+    frame from a camera with no region configured is still discarded."""
+    import cv2
+    from tests.test_region_check import couch_checker, scene
+
+    jpg = cv2.imencode(".jpg", scene(dog=True))[1].tobytes()
+
+    class CouchFrames:
+        def extract(self, path):
+            return [SimpleNamespace(index=0, image=SimpleNamespace(data=jpg, media_type="image/jpeg"))]
+
+    poller = session_poller(ctx, dirs, [event("e1", "backyard", 0), event("e2", "kitchen-door", 60)])
+    poller.extractor = CouchFrames()
+    _pipeline(poller, _gate([[]]), [(0.02, False)], regions=couch_checker(tmp_path, "backyard"))
+    assert poller.run_once() == 1
+    assert ctx.db.count_events_by_status() == {"staged": 1, "skipped": 1}
+    [kept] = list_pending(dirs)
+    assert kept.sidecar["camera_id"] == "backyard"
+    assert kept.sidecar["local"]["outcome"] == "review" and kept.sidecar["local"]["region"]["flagged"] is True
+    assert ctx.db.list_observations() == []             # a review, never a sighting
 
 
 def test_broken_local_detector_falls_back_to_review(ctx, dirs):

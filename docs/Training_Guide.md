@@ -110,3 +110,25 @@ Sessions follow the same contract as the code: answer only "is this the
 enrolled animal?", skip unusable frames instead of guessing, never record a
 verdict for frames they didn't view, and never touch thresholds without the
 owner.
+
+## Region checks (P4-34, ADR-020)
+
+For a spot where the animal is small in frame and keeps being discarded, such as
+a far couch. Describe it under `detector.regions.cameras` in settings.yaml
+(`settings.example.yaml` has a template), then:
+
+```bash
+scripts/run.sh region-model sheets <camera> <region> --out DIR    # numbered crops, no scores
+scripts/run.sh region-model import <camera> <region> labels.json  # saves the labelled crops
+scripts/run.sh region-model fit <camera> <region>                 # prints held-out results
+scripts/run.sh region-model score <camera> <region> --since ISO   # check on newer events
+```
+
+Label before looking at scores, and leave out anything you cannot decide. Give
+each stay its own `visit` number: frames from one nap are near-duplicates, and
+`fit` holds out whole visits so they cannot flatter the result. Import promptly,
+because `staging/archive` is emptied after `archive_retention_hours`. Crops and
+model live in `DATA_DIR/region_models/`; they are images of the home, so keep
+them out of the repo. Set `detector.regions.enabled: true` and restart the API to
+use it. If the model file is missing, that camera's would-be discards all go to
+review.
