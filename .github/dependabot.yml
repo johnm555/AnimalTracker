@@ -4,6 +4,12 @@ updates:
     directory: /backend
     schedule:
       interval: weekly
+    # requirements.txt holds minimum versions (">="), and pip installs the newest
+    # release anyway, so raising a floor to the newest release only forces existing
+    # installs to upgrade. With ">=" floors this leaves every floor unchanged,
+    # security updates included: raise one by hand when the code needs a newer
+    # release or a vulnerable version has to be ruled out.
+    versioning-strategy: increase-if-necessary
     open-pull-requests-limit: 5
     groups:
       python-deps:
