@@ -49,6 +49,10 @@ jobs:
         run: |
           bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.12/scripts/download-actionlint.bash) 1.7.12
           ./actionlint -color
+      - name: Dependabot config
+        # Catches a mistyped key or value, such as a versioning-strategy, before
+        # Dependabot reads the file from main.
+        run: pip install check-jsonschema==0.40.0 && check-jsonschema --builtin-schema vendor.dependabot .github/dependabot.yml
       - name: Links in docs (relative links only)
         uses: lycheeverse/lychee-action@v2
         with:
